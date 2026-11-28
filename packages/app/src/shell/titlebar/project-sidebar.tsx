@@ -700,6 +700,8 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
                           ),
                         { member: item().members[0]!, directory: item().project.worktree, id: "" },
                       ])
+                      // Folder objects are rebuilt whenever sessions change; iterate their stable IDs so rows stay mounted.
+                      const folderByID = createMemo(() => new Map(folders().map((folder) => [folder.id, folder])))
                       const currentRoot = createMemo(() => {
                         const route = layout.route()
                         const member =
@@ -854,13 +856,15 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
                                 folderKey={`pinned:${key}`}
                               />
                             </Show>
-                            <For each={folders()}>
-                              {(folder) => {
-                                const directory = folder.directory
-                                const nested = folder.id !== ""
-                                const folderKey = nested ? `worktree:${folder.id}` : key
-                                const list = () => folderSessions().get(folder.id) ?? []
-                                const localDrafts = () => folderDrafts().get(folder.id) ?? []
+                            <For each={folders().map((folder) => folder.id)}>
+                              {(id) => {
+                                // The ID names the machine and directory, so both stay the same for this folder.
+                                const folder = () => folderByID().get(id) ?? folders().at(-1)!
+                                const directory = folder().directory
+                                const nested = id !== ""
+                                const folderKey = nested ? `worktree:${id}` : key
+                                const list = () => folderSessions().get(id) ?? []
+                                const localDrafts = () => folderDrafts().get(id) ?? []
                                 const limit = () => visible[folderKey] ?? 5
                                 const active = createMemo(() => list().find((session) => session.id === currentRoot()))
                                 const currentDraft = () => {
@@ -883,7 +887,7 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
                                   const selected = active()
                                   return selected && !first.includes(selected) ? [...first, selected] : first
                                 })
-                                const name = createMemo(() => worktreeLabel(directory, directoriesOf(folder.member)))
+                                const name = createMemo(() => worktreeLabel(directory, directoriesOf(folder().member)))
                                 return (
                                   <div
                                     classList={{ "ms-4": nested }}
@@ -909,7 +913,7 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
                                           <Icon name="folder" size="small" class="shrink-0" />
                                           <bdi class="truncate">{name()}</bdi>
                                           <Show when={multiple()}>
-                                            <MachineLabel member={folder.member} />
+                                            <MachineLabel member={folder().member} />
                                           </Show>
                                           <Icon
                                             name={open() ? "chevron-down" : "chevron-right"}
@@ -922,10 +926,10 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
                                             </span>
                                           </Show>
                                         </button>
-                                        <Show when={folder.member.project.vcs === "git"}>
+                                        <Show when={folder().member.project.vcs === "git"}>
                                           <PullRequestLink
-                                            ctx={folder.member.ctx}
-                                            projectID={folder.member.project.id}
+                                            ctx={folder().member.ctx}
+                                            projectID={folder().member.project.id}
                                             directory={directory}
                                           />
                                         </Show>
@@ -937,7 +941,7 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
                                           aria-label={language.t("command.session.new")}
                                           onClick={() => {
                                             setState("collapsed", folderKey, false)
-                                            newDraft(directory, folder.member)
+                                            newDraft(directory, folder().member)
                                           }}
                                         />
                                       </div>
