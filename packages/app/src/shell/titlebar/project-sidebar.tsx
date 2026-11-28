@@ -1,4 +1,4 @@
-import { batch, createEffect, createMemo, For, on, onCleanup, Show, startTransition } from "solid-js"
+import { batch, createEffect, createMemo, For, on, onCleanup, Show, startTransition, untrack } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { useQueries, useQuery, useQueryClient } from "@tanstack/solid-query"
 import type { SessionInfo } from "@opencode/client/promise"
@@ -42,6 +42,7 @@ import { isSidebarSessionActivity } from "./sidebar-sessions"
 import { createSessionPins } from "./sidebar-pins"
 import { splitRecentSessionKey } from "./recent-sessions-model"
 import { pinnedFirst, sidebarTaskRows } from "./sidebar-session-tree"
+import { mergeSidebarProjects } from "./sidebar-federation"
 
 export function ProjectSidebar(props: { onNavigate?: () => void }) {
   const language = useLanguage()
@@ -140,34 +141,60 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
     }
   })
 
+  // Each server's projects with their sessions. A server's peers are servers too, reached through its proxy.
+  const members = createMemo(() =>
+    connections().flatMap((connection, index) => {
+      const server = ServerConnection.key(connection.conn)
+
+      const sessions = connection.ctx.data.session
+        .apply(mergeHomeSessionIndex(queries[index]?.data?.() ?? [], connection.ctx.data.session.list()))
+        // Persistent tasks render nested under their root session, never as rows of their own.
+        .filter((session) => !session.parentID && !session.experimental?.taskParentID && !session.time.archived)
+
+      return connection.ctx.projects.unique().map((project) => ({
+        ...connection,
+        server,
+        project,
+        key: sidebarProjectKey(server, project.worktree),
+        online: connection.ctx.sdk.connection.status() === "connected",
+        sessions: sessions.filter(
+          (session) =>
+            sidebarProjectKey(
+              server,
+              connection.ctx.projects.forSession(session)?.worktree ?? session.location.directory,
+            ) === sidebarProjectKey(server, project.worktree),
+        ),
+      }))
+    }),
+  )
+
+  // One row per repository: the same origin on several machines merges, and the client's own server leads it.
   const projects = createMemo(() =>
-    connections()
-      .flatMap((connection, index) => {
-        const server = ServerConnection.key(connection.conn)
+    mergeSidebarProjects(members(), (member) => servers.current(member.conn))
+      .map((group) => {
+        const primary = group.members[0]!
 
-        const sessions = connection.ctx.data.session
-          .apply(mergeHomeSessionIndex(queries[index]?.data?.() ?? [], connection.ctx.data.session.list()))
-          // Persistent tasks render nested under their root session, never as rows of their own.
-          .filter((session) => !session.parentID && !session.experimental?.taskParentID && !session.time.archived)
-
-        return connection.ctx.projects.unique().map((project) => ({
-          ...connection,
-          server,
-          project,
-          key: sidebarProjectKey(server, project.worktree),
-          sessions: sessions
-            .filter(
-              (session) =>
-                sidebarProjectKey(
-                  server,
-                  connection.ctx.projects.forSession(session)?.worktree ?? session.location.directory,
-                ) === sidebarProjectKey(server, project.worktree),
-            )
+        return {
+          ...primary,
+          key: group.key,
+          members: group.members,
+          sessions: group.members
+            .flatMap((member) => member.sessions)
             .toSorted((a, b) => b.time.updated - a.time.updated),
-        }))
+        }
       })
       .toSorted((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)),
   )
+
+  type SidebarProject = ReturnType<typeof projects>[number]
+  type SidebarMember = SidebarProject["members"][number]
+
+  // The merged project each server's own project key belongs to, for drafts and activity keyed by server.
+  const mergedKey = createMemo(
+    () => new Map(projects().flatMap((project) => project.members.map((member) => [member.key, project.key]))),
+  )
+  const activityAt = (project: SidebarProject) =>
+    Math.max(0, ...project.members.map((member) => activity[member.key] ?? 0))
 
   const projectOrder = createMemo(() => new Map(state.projects.map((key, index) => [key, index])))
   const byKey = createMemo(() => new Map(projects().map((project) => [project.key, project])))
@@ -178,8 +205,9 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
       .map((tab) => {
         const connection = connections().find((item) => ServerConnection.key(item.conn) === tab.server)
         const directory = connection?.ctx.projects.forDirectory(tab.directory)?.worktree ?? tab.directory
+        const own = sidebarProjectKey(tab.server, directory)
 
-        return { tab, key: sidebarProjectKey(tab.server, directory) }
+        return { tab, key: mergedKey().get(own) ?? own }
       }),
   )
 
@@ -207,11 +235,7 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
     })
   }
 
-  function deleteSession(key: string, session: SessionInfo) {
-    const item = byKey().get(key)
-
-    if (!item) return
-
+  function deleteSession(item: SidebarMember, session: SessionInfo) {
     const remove = () => {
       dialog.close()
       const ids = sessionTreeIDs(item.ctx.data.session.list(), session.id)
@@ -296,6 +320,25 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
     props.onNavigate?.()
   }
 
+  // A server's name where space is short: a hostname such as lab-02.example.com shows as lab-02.
+  const machineName = (conn: SidebarMember["conn"]) => {
+    const label = servers.label(conn)
+
+    return /^[^\s.]+\.\S+$/.test(label) ? label.split(".")[0]! : label
+  }
+
+  // Which machine a session or worktree folder is on, beside its name in a project several machines share.
+  function MachineLabel(props: { member: Pick<SidebarMember, "conn"> }) {
+    return (
+      <bdi
+        class="max-w-24 shrink-0 truncate rounded-[4px] bg-v2-overlay-simple-overlay-hover px-1 text-12 text-v2-text-text-subtle"
+        title={servers.label(props.member.conn)}
+      >
+        {machineName(props.member.conn)}
+      </bdi>
+    )
+  }
+
   function editSection(section?: { id: string; name: string }) {
     dialog.show(() => {
       const [form, setForm] = createStore({ name: section?.name ?? "" })
@@ -374,8 +417,8 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
                       ? (projectOrder().get(a.key) ?? projectOrder().size) -
                         (projectOrder().get(b.key) ?? projectOrder().size)
                       : sort() === "updated"
-                        ? Math.max(activity[b.key] ?? 0, b.sessions[0]?.time.updated ?? b.project.time.created) -
-                          Math.max(activity[a.key] ?? 0, a.sessions[0]?.time.updated ?? a.project.time.created)
+                        ? Math.max(activityAt(b), b.sessions[0]?.time.updated ?? b.project.time.created) -
+                          Math.max(activityAt(a), a.sessions[0]?.time.updated ?? a.project.time.created)
                         : 0
                   return delta || collator().compare(displayName(a.project), displayName(b.project))
                 }),
@@ -404,9 +447,11 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
               const selected =
                 route.type === "draft" ? drafts().find(({ tab }) => tab.draftID === route.draftID)?.key : undefined
               const active = list.find((project) => {
-                if (route.type !== "session" || route.server !== project.server) return project.key === selected
-                const session = project.ctx.data.session.get(route.sessionId)
-                return session && project.ctx.projects.forSession(session)?.worktree === project.project.worktree
+                const member =
+                  route.type === "session" ? project.members.find((item) => item.server === route.server) : undefined
+                if (route.type !== "session" || !member) return project.key === selected
+                const session = member.ctx.data.session.get(route.sessionId)
+                return session && member.ctx.projects.forSession(session)?.worktree === member.project.worktree
               })
               return active && !first.includes(active) ? [...first, active] : first
             })
@@ -531,29 +576,39 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
                     {(key) => {
                       const item = () => byKey().get(key)!
                       const expanded = () => !state.collapsed[`project:${key}`]
+                      // Every machine's worktrees, so each one's folders appear under the merged project.
                       createEffect(
                         on(
                           () =>
-                            expanded() &&
-                            item().ctx.sdk.connection.status() === "connected" &&
-                            item().project.vcs === "git" &&
-                            item().project.id,
-                          (id) => {
-                            if (id && !item().ctx.sync.worktrees.cached(id)) void item().ctx.sync.worktrees.list(id)
+                            expanded()
+                              ? item()
+                                  .members.filter((member) => member.online && member.project.vcs === "git")
+                                  .map((member) => member.server)
+                                  .join("\n")
+                              : "",
+                          () => {
+                            for (const member of untrack(() => item().members)) {
+                              if (!member.online || member.project.vcs !== "git") continue
+                              if (!member.ctx.sync.worktrees.cached(member.project.id))
+                                void member.ctx.sync.worktrees.list(member.project.id)
+                            }
                           },
                         ),
                       )
 
-                      const newDraft = (worktree?: string) => {
+                      const newDraft = (worktree?: string, member: Pick<SidebarMember, "server" | "project"> = item()) => {
                         setState("collapsed", `project:${key}`, false)
                         void tabs
                           .newDraft({
-                            server: item().server,
-                            directory: item().project.worktree,
+                            server: member.server,
+                            directory: member.project.worktree,
                             worktree,
                           })
                           .then(navigated)
                       }
+
+                      // Pins are per server, and session IDs are unique across servers, so one set covers every machine.
+                      const pinnedIDs = () => item().members.flatMap((member) => pinnedFor(member.server))
 
                       const ordered = createMemo(() => {
                         const saved = new Map(
@@ -573,29 +628,56 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
 
                             return left!.index - right!.index
                           }),
-                          pinnedFor(item().server),
+                          pinnedIDs(),
                         )
                       })
 
-                      const pinned = createMemo(() => new Set(pinnedFor(item().server)))
+                      const pinned = createMemo(() => new Set(pinnedIDs()))
 
-                      const directories = createMemo(() => projectSessionDirectories(item().project))
-                      const deepestFirst = createMemo(() => directories().toSorted((a, b) => b.length - a.length))
-                      const folderFor = (directory: string) =>
-                        deepestFirst().find((root) => containsDirectory(root, directory)) ?? item().project.worktree
+                      // Which machine each session belongs to; a merged project lists several machines' sessions.
+                      const owners = createMemo(
+                        () =>
+                          new Map(
+                            item().members.flatMap((member) =>
+                              member.sessions.map((session) => [session.id, member] as const),
+                            ),
+                          ),
+                      )
+                      const ownerOf = (sessionID: string) => owners().get(sessionID) ?? item().members[0]!
+                      const multiple = () => item().members.length > 1
+                      const memberDirectories = createMemo(
+                        () =>
+                          new Map(
+                            item().members.map((member) => [member.server, projectSessionDirectories(member.project)]),
+                          ),
+                      )
+                      const directoriesOf = (member: Pick<SidebarMember, "server" | "project">) =>
+                        memberDirectories().get(member.server) ?? [member.project.worktree]
+                      const folderFor = (member: Pick<SidebarMember, "server" | "project">, directory: string) =>
+                        directoriesOf(member)
+                          .toSorted((a, b) => b.length - a.length)
+                          .find((root) => containsDirectory(root, directory)) ?? member.project.worktree
+                      // A machine's own checkout shares the project's top folder (""); each worktree is a folder of its
+                      // machine, keyed like the single-server sidebar so its collapse state carries over.
+                      const folderID = (member: Pick<SidebarMember, "server" | "project">, directory: string) => {
+                        const root = folderFor(member, directory)
+
+                        return root === member.project.worktree ? "" : sidebarProjectKey(member.server, root)
+                      }
                       // Pinned sessions lead the project, above every worktree folder, and leave their folder's list.
                       const pinnedSessions = createMemo(() => ordered().filter((session) => pinned().has(session.id)))
                       const folderSessions = createMemo(() =>
                         Map.groupBy(
                           ordered().filter((session) => !pinned().has(session.id)),
-                          (session) => folderFor(session.location.directory),
+                          (session) => folderID(ownerOf(session.id), session.location.directory),
                         ),
                       )
                       const folderDrafts = createMemo(() =>
                         Map.groupBy(
                           drafts().filter((draft) => draft.key === key),
                           ({ tab }) =>
-                            folderFor(
+                            folderID(
+                              item().members.find((member) => member.server === tab.server) ?? item(),
                               tab.worktree && tab.worktree !== "main" && tab.worktree !== "create"
                                 ? tab.worktree
                                 : tab.directory,
@@ -603,22 +685,32 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
                         ),
                       )
                       const folders = createMemo(() => [
-                        ...directories()
-                          .slice(1)
-                          .filter((directory) => folderSessions().has(directory) || folderDrafts().has(directory))
-                          .toSorted((a, b) => getFilename(a).localeCompare(getFilename(b)) || a.localeCompare(b)),
-                        item().project.worktree,
+                        ...item()
+                          .members.flatMap((member) =>
+                            directoriesOf(member)
+                              .slice(1)
+                              .map((directory) => ({ member, directory, id: sidebarProjectKey(member.server, directory) })),
+                          )
+                          .filter((folder) => folderSessions().has(folder.id) || folderDrafts().has(folder.id))
+                          .toSorted(
+                            (a, b) =>
+                              getFilename(a.directory).localeCompare(getFilename(b.directory)) ||
+                              a.directory.localeCompare(b.directory) ||
+                              a.member.server.localeCompare(b.member.server),
+                          ),
+                        { member: item().members[0]!, directory: item().project.worktree, id: "" },
                       ])
                       const currentRoot = createMemo(() => {
                         const route = layout.route()
+                        const member =
+                          route.type === "session"
+                            ? item().members.find((value) => value.server === route.server)
+                            : undefined
 
-                        const current =
-                          route.type === "session" && route.server === item().server ? route.sessionId : undefined
+                        let root = route.type === "session" && member ? route.sessionId : undefined
 
-                        let root = current
-
-                        while (root) {
-                          const parent = item().ctx.data.session.get(root)?.experimental?.taskParentID
+                        while (root && member) {
+                          const parent = member.ctx.data.session.get(root)?.experimental?.taskParentID
 
                           if (!parent) break
                           root = parent
@@ -666,10 +758,19 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
                             >
                               <Icon name="folder" size="small" class="shrink-0" />
                               <bdi class="truncate">{displayName(item().project)}</bdi>
-                              <Show when={!item().ctx.isLocal}>
+                              <Show when={!multiple() && !item().ctx.isLocal}>
                                 <bdi class="min-w-0 truncate text-v2-text-text-subtle">
                                   {servers.label(item().conn)}
                                 </bdi>
+                              </Show>
+                              <Show when={multiple()}>
+                                <For each={item().members.filter((member) => !member.online)}>
+                                  {(member) => (
+                                    <bdi class="min-w-0 truncate text-12 text-v2-text-text-subtle">
+                                      {language.t("sidebar.federation.offline", { name: machineName(member.conn) })}
+                                    </bdi>
+                                  )}
+                                </For>
                               </Show>
                               <Icon
                                 name={expanded() ? "chevron-down" : "chevron-right"}
@@ -697,6 +798,17 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
                               <Menu.Portal>
                                 <Menu.Content>
                                   <Menu.Item onSelect={() => newDraft()}>{language.t("command.session.new")}</Menu.Item>
+                                  <Show when={multiple()}>
+                                    <For each={item().members}>
+                                      {(member) => (
+                                        <Menu.Item onSelect={() => newDraft(undefined, member)}>
+                                          {language.t("sidebar.federation.newSessionOn", {
+                                            name: servers.label(member.conn),
+                                          })}
+                                        </Menu.Item>
+                                      )}
+                                    </For>
+                                  </Show>
                                   <Menu.Separator />
                                   <Menu.Item
                                     disabled={items()[0]?.key === key}
@@ -743,13 +855,12 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
                               />
                             </Show>
                             <For each={folders()}>
-                              {(directory) => {
-                                const nested = directory !== item().project.worktree
-                                const folderKey = nested
-                                  ? `worktree:${sidebarProjectKey(item().server, directory)}`
-                                  : key
-                                const list = () => folderSessions().get(directory) ?? []
-                                const localDrafts = () => folderDrafts().get(directory) ?? []
+                              {(folder) => {
+                                const directory = folder.directory
+                                const nested = folder.id !== ""
+                                const folderKey = nested ? `worktree:${folder.id}` : key
+                                const list = () => folderSessions().get(folder.id) ?? []
+                                const localDrafts = () => folderDrafts().get(folder.id) ?? []
                                 const limit = () => visible[folderKey] ?? 5
                                 const active = createMemo(() => list().find((session) => session.id === currentRoot()))
                                 const currentDraft = () => {
@@ -772,7 +883,7 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
                                   const selected = active()
                                   return selected && !first.includes(selected) ? [...first, selected] : first
                                 })
-                                const name = createMemo(() => worktreeLabel(directory, folders()))
+                                const name = createMemo(() => worktreeLabel(directory, directoriesOf(folder.member)))
                                 return (
                                   <div
                                     classList={{ "ms-4": nested }}
@@ -797,6 +908,9 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
                                         >
                                           <Icon name="folder" size="small" class="shrink-0" />
                                           <bdi class="truncate">{name()}</bdi>
+                                          <Show when={multiple()}>
+                                            <MachineLabel member={folder.member} />
+                                          </Show>
                                           <Icon
                                             name={open() ? "chevron-down" : "chevron-right"}
                                             size="small"
@@ -808,10 +922,10 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
                                             </span>
                                           </Show>
                                         </button>
-                                        <Show when={item().project.vcs === "git"}>
+                                        <Show when={folder.member.project.vcs === "git"}>
                                           <PullRequestLink
-                                            ctx={item().ctx}
-                                            projectID={item().project.id}
+                                            ctx={folder.member.ctx}
+                                            projectID={folder.member.project.id}
                                             directory={directory}
                                           />
                                         </Show>
@@ -823,7 +937,7 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
                                           aria-label={language.t("command.session.new")}
                                           onClick={() => {
                                             setState("collapsed", folderKey, false)
-                                            newDraft(directory)
+                                            newDraft(directory, folder.member)
                                           }}
                                         />
                                       </div>
@@ -858,12 +972,13 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
                         return (
                           <For each={props.ids}>
                             {(sessionID) => {
-                              const session = () => item().sessions.find((session) => session.id === sessionID)
+                              const member = () => ownerOf(sessionID)
+                              const session = () => member().sessions.find((session) => session.id === sessionID)
 
                               const family = createSidebarTaskTree(
-                                () => item().ctx.sdk.event,
+                                () => member().ctx.sdk.event,
                                 taskChanges,
-                                () => item().ctx.sdk.api.experimental.session.tasks.tree({ sessionID }),
+                                () => member().ctx.sdk.api.experimental.session.tasks.tree({ sessionID }),
                               )
 
                               const tasks = () => {
@@ -886,17 +1001,17 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
                                       root: {
                                         id: sessionID,
                                         location: {
-                                          directory: session()?.location.directory ?? item().project.worktree,
+                                          directory: session()?.location.directory ?? member().project.worktree,
                                         },
                                       },
                                       tasks: tasks(),
-                                      folderFor,
+                                      folderFor: (directory) => folderFor(member(), directory),
                                       collapsed: (key) => !!collapsed[key],
                                     }),
                               )
 
                               const status = useSessionTabAvatarState(
-                                () => item().server,
+                                () => member().server,
                                 () => sessionID,
                                 () => true,
                               )
@@ -906,7 +1021,7 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
 
                                 return (
                                   route.type === "session" &&
-                                  route.server === item().server &&
+                                  route.server === member().server &&
                                   route.sessionId === sessionID
                                 )
                               }
@@ -985,16 +1100,18 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
                                         class="flex h-7 w-full items-center gap-1 rounded-[6px] ps-8 pe-2 text-start text-[13px] text-v2-text-text-base hover:bg-v2-overlay-simple-overlay-hover"
                                         classList={{
                                           "bg-v2-overlay-simple-overlay-hover": selected(),
+                                          // The owner is unreachable: its last known sessions stay, dimmed.
+                                          "opacity-60": !member().online,
                                         }}
                                         onClick={() => {
                                           const value = session()
 
                                           if (!value) return
-                                          item().ctx.data.session.remember(value)
+                                          member().ctx.data.session.remember(value)
                                           void startTransition(() =>
                                             tabs.select(
                                               tabs.addSessionTab({
-                                                server: item().server,
+                                                server: member().server,
                                                 sessionId: sessionID,
                                               }),
                                             ),
@@ -1004,6 +1121,9 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
                                         <bdi class="min-w-0 flex-1 truncate">
                                           {sessionTitle(session()?.title) ?? language.t("command.session.new")}
                                         </bdi>
+                                        <Show when={multiple()}>
+                                          <MachineLabel member={member()} />
+                                        </Show>
                                         <Show when={pinned().has(sessionID)}>
                                           <Icon name="pin" size="small" class="shrink-0 text-v2-icon-icon-muted" />
                                         </Show>
@@ -1020,7 +1140,7 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
                                       </Menu.Context.Trigger>
                                       <Menu.Context.Portal>
                                         <Menu.Context.Content>
-                                          <Menu.Item onSelect={() => pins.toggle(item().server, sessionID)}>
+                                          <Menu.Item onSelect={() => pins.toggle(member().server, sessionID)}>
                                             {language.t(
                                               pinned().has(sessionID) ? "sidebar.recent.unpin" : "sidebar.recent.pin",
                                             )}
@@ -1033,7 +1153,7 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
                                             onSelect={() => {
                                               const value = session()
 
-                                              if (value) deleteSession(key, value)
+                                              if (value) deleteSession(member(), value)
                                             }}
                                           >
                                             {language.t("common.delete")}
@@ -1057,7 +1177,7 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
                                       if (row.type === "folder") {
                                         const open = () => !collapsed[row.key]
 
-                                        const label = worktreeLabel(row.directory, directories())
+                                        const label = worktreeLabel(row.directory, directoriesOf(member()))
 
                                         return (
                                           <div style={{ "padding-inline-start": `${row.depth * 16}px` }}>
@@ -1096,7 +1216,7 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
                                       const task = row.session
 
                                       const childStatus = useSessionTabAvatarState(
-                                        () => item().server,
+                                        () => member().server,
                                         () => task.id,
                                         () => true,
                                       )
@@ -1106,7 +1226,7 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
 
                                         return (
                                           route.type === "session" &&
-                                          route.server === item().server &&
+                                          route.server === member().server &&
                                           route.sessionId === task.id
                                         )
                                       }
@@ -1142,11 +1262,11 @@ export function ProjectSidebar(props: { onNavigate?: () => void }) {
                                               class="flex h-7 w-full items-center gap-1 rounded-[6px] ps-8 pe-2 text-start text-[13px] text-v2-text-text-base hover:bg-v2-overlay-simple-overlay-hover"
                                               classList={{ "bg-v2-overlay-simple-overlay-hover": active() }}
                                               onClick={() => {
-                                                item().ctx.data.session.remember(task)
+                                                member().ctx.data.session.remember(task)
                                                 void startTransition(() =>
                                                   tabs.select(
                                                     tabs.addSessionTab({
-                                                      server: item().server,
+                                                      server: member().server,
                                                       sessionId: task.id,
                                                     }),
                                                   ),

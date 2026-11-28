@@ -611,6 +611,30 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
         }),
       ],
     }),
+    Spec.make("peer", {
+      description: "Manage peer servers whose projects and sessions this server shows",
+      globalFlags: ServerFlags,
+      commands: [
+        Spec.make("add", {
+          description: "Add or replace a peer server; pipe its password on stdin",
+          params: {
+            name: Argument.String("name").pipe(Argument.withDescription("Name of the peer, such as lab-02")),
+            url: Argument.String("url").pipe(
+              Argument.withDescription("The peer server's URL, such as http://100.87.128.76:49374"),
+            ),
+          },
+        }),
+        Spec.make("list", {
+          description: "List peer servers and whether each answers",
+        }),
+        Spec.make("remove", {
+          description: "Remove a peer server and its stored password",
+          params: {
+            name: Argument.String("name").pipe(Argument.withDescription("Name of the peer")),
+          },
+        }),
+      ],
+    }),
     Spec.make("pair", {
       description: "Print one-time links to connect a browser or app",
       params: {

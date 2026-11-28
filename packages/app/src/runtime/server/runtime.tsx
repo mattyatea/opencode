@@ -45,7 +45,8 @@ import { showToast } from "@/shell/notifications/toast"
 import { formatServerError } from "./errors"
 import { useSettings } from "@/settings/model"
 import { timelinePreset } from "@opencode/session-ui/timeline/detail"
-import type { SessionInfo } from "@opencode/client/promise"
+import { isForbiddenError, type SessionInfo } from "@opencode/client/promise"
+import { useQuery } from "@tanstack/solid-query"
 import { projectForSession } from "@/shell/layout/helpers"
 import { isProjectDirectory } from "@/workspaces/paths"
 import type { Project } from "@/runtime/server/types"
@@ -128,6 +129,36 @@ export const { use: useGlobal, provider: GlobalProvider } = createSimpleContext(
     })
 
     onCleanup(() => dispatch({ type: "disposed" }))
+
+    // The server this client belongs to lists the peers it federates with; the registry adds each as a server reached
+    // through that server's proxy. A server without federation enabled answers forbidden, which means no peers.
+    const ownServer = () => server.list.find(server.current)
+    const peers = useQuery(() => {
+      const conn = ownServer()
+      const key = conn ? ServerConnection.key(conn) : undefined
+      const sdk = key ? selectServerCtx(controllers(), key)?.sdk : undefined
+
+      return {
+        queryKey: ["federation-peers", key],
+        queryFn: ({ signal }: { signal: AbortSignal }) =>
+          sdk!.api.experimental.federation.peer
+            .list({ signal })
+            .then((list) => list.map((peer) => peer.name))
+            .catch((error: unknown) => {
+              if (isForbiddenError(error)) return []
+              throw error
+            }),
+        enabled: sdk?.connection.status() === "connected",
+        refetchInterval: 60_000,
+        retry: false,
+      }
+    })
+
+    createEffect(() => {
+      const conn = ownServer()
+
+      if (conn && peers.data) server.setPeers(ServerConnection.key(conn), peers.data)
+    })
 
     createEffect(() => {
       for (const conn of server.list) {
@@ -420,3 +451,4 @@ export function useServerCtx(server: Accessor<ServerConnection.Any | undefined>)
 }
 
 export type ServerCtx = ReturnType<typeof createServerController>
+

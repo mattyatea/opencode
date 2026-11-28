@@ -2913,6 +2913,72 @@ export type ExperimentalMachineUpdateOperation<E = never> = (
   input: ExperimentalMachineUpdateInput,
 ) => Effect.Effect<ExperimentalMachineUpdateOutput, E>
 
+export type ExperimentalFederationPeerListOutput = ReadonlyArray<{
+  readonly name: string
+  readonly url: string
+  readonly status: "online" | "offline" | "unauthorized"
+  readonly checked: number
+  readonly hostname?: string
+  readonly version?: string
+}>
+export type ExperimentalFederationPeerListOperation<E = never> = () => Effect.Effect<
+  ExperimentalFederationPeerListOutput,
+  E
+>
+
+export type ExperimentalFederationPeerAddInput = {
+  readonly name: string
+  readonly url: string
+  readonly password: string
+}
+export type ExperimentalFederationPeerAddOutput = {
+  readonly name: string
+  readonly url: string
+  readonly status: "online" | "offline" | "unauthorized"
+  readonly checked: number
+  readonly hostname?: string
+  readonly version?: string
+}
+export type ExperimentalFederationPeerAddOperation<E = never> = (
+  input: ExperimentalFederationPeerAddInput,
+) => Effect.Effect<ExperimentalFederationPeerAddOutput, E>
+
+export type ExperimentalFederationPeerRemoveInput = { readonly name: string }
+export type ExperimentalFederationPeerRemoveOutput = void
+export type ExperimentalFederationPeerRemoveOperation<E = never> = (
+  input: ExperimentalFederationPeerRemoveInput,
+) => Effect.Effect<ExperimentalFederationPeerRemoveOutput, E>
+
+export type ExperimentalFederationProxyGetInput = { readonly name: string }
+export type ExperimentalFederationProxyGetOutput = unknown
+export type ExperimentalFederationProxyGetOperation<E = never> = (
+  input: ExperimentalFederationProxyGetInput,
+) => Effect.Effect<ExperimentalFederationProxyGetOutput, E>
+
+export type ExperimentalFederationProxyPostInput = { readonly name: string }
+export type ExperimentalFederationProxyPostOutput = unknown
+export type ExperimentalFederationProxyPostOperation<E = never> = (
+  input: ExperimentalFederationProxyPostInput,
+) => Effect.Effect<ExperimentalFederationProxyPostOutput, E>
+
+export type ExperimentalFederationProxyPutInput = { readonly name: string }
+export type ExperimentalFederationProxyPutOutput = unknown
+export type ExperimentalFederationProxyPutOperation<E = never> = (
+  input: ExperimentalFederationProxyPutInput,
+) => Effect.Effect<ExperimentalFederationProxyPutOutput, E>
+
+export type ExperimentalFederationProxyPatchInput = { readonly name: string }
+export type ExperimentalFederationProxyPatchOutput = unknown
+export type ExperimentalFederationProxyPatchOperation<E = never> = (
+  input: ExperimentalFederationProxyPatchInput,
+) => Effect.Effect<ExperimentalFederationProxyPatchOutput, E>
+
+export type ExperimentalFederationProxyDeleteInput = { readonly name: string }
+export type ExperimentalFederationProxyDeleteOutput = unknown
+export type ExperimentalFederationProxyDeleteOperation<E = never> = (
+  input: ExperimentalFederationProxyDeleteInput,
+) => Effect.Effect<ExperimentalFederationProxyDeleteOutput, E>
+
 export type ExperimentalPreferenceGetInput = {
   readonly key:
     | "model"
@@ -3125,6 +3191,20 @@ export interface ExperimentalApi<E = never> {
     readonly add: ExperimentalMachineAddOperation<E>
     readonly remove: ExperimentalMachineRemoveOperation<E>
     readonly update: ExperimentalMachineUpdateOperation<E>
+  }
+  readonly federation: {
+    readonly peer: {
+      readonly list: ExperimentalFederationPeerListOperation<E>
+      readonly add: ExperimentalFederationPeerAddOperation<E>
+      readonly remove: ExperimentalFederationPeerRemoveOperation<E>
+    }
+    readonly proxy: {
+      readonly get: ExperimentalFederationProxyGetOperation<E>
+      readonly post: ExperimentalFederationProxyPostOperation<E>
+      readonly put: ExperimentalFederationProxyPutOperation<E>
+      readonly patch: ExperimentalFederationProxyPatchOperation<E>
+      readonly delete: ExperimentalFederationProxyDeleteOperation<E>
+    }
   }
   readonly preference: {
     readonly get: ExperimentalPreferenceGetOperation<E>

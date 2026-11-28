@@ -328,6 +328,21 @@ import type {
   ExperimentalMachineRemoveOutput,
   ExperimentalMachineUpdateInput,
   ExperimentalMachineUpdateOutput,
+  ExperimentalFederationPeerListOutput,
+  ExperimentalFederationPeerAddInput,
+  ExperimentalFederationPeerAddOutput,
+  ExperimentalFederationPeerRemoveInput,
+  ExperimentalFederationPeerRemoveOutput,
+  ExperimentalFederationProxyGetInput,
+  ExperimentalFederationProxyGetOutput,
+  ExperimentalFederationProxyPostInput,
+  ExperimentalFederationProxyPostOutput,
+  ExperimentalFederationProxyPutInput,
+  ExperimentalFederationProxyPutOutput,
+  ExperimentalFederationProxyPatchInput,
+  ExperimentalFederationProxyPatchOutput,
+  ExperimentalFederationProxyDeleteInput,
+  ExperimentalFederationProxyDeleteOutput,
   ExperimentalPreferenceGetInput,
   ExperimentalPreferenceGetOutput,
   ExperimentalPreferenceSetInput,
@@ -2185,6 +2200,101 @@ export function make(options: ClientOptions) {
             },
             requestOptions,
           ).then((value) => value.data),
+      },
+      federation: {
+        peer: {
+          list: (requestOptions?: RequestOptions) =>
+            request<{ readonly data: ExperimentalFederationPeerListOutput }>(
+              {
+                method: "GET",
+                path: `/api/experimental/federation/peer`,
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403],
+                empty: false,
+              },
+              requestOptions,
+            ).then((value) => value.data),
+          add: (input: ExperimentalFederationPeerAddInput, requestOptions?: RequestOptions) =>
+            request<{ readonly data: ExperimentalFederationPeerAddOutput }>(
+              {
+                method: "POST",
+                path: `/api/experimental/federation/peer`,
+                body: { name: input["name"], url: input["url"], password: input["password"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403, 409],
+                empty: false,
+              },
+              requestOptions,
+            ).then((value) => value.data),
+          remove: (input: ExperimentalFederationPeerRemoveInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalFederationPeerRemoveOutput>(
+              {
+                method: "DELETE",
+                path: `/api/experimental/federation/peer/${encodeURIComponent(input.name)}`,
+                successStatus: 204,
+                declaredStatuses: [400, 401, 403, 404],
+                empty: true,
+              },
+              requestOptions,
+            ),
+        },
+        proxy: {
+          get: (input: ExperimentalFederationProxyGetInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalFederationProxyGetOutput>(
+              {
+                method: "GET",
+                path: `/api/experimental/federation/proxy/${encodeURIComponent(input.name)}/${encodePath(input.path)}`,
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403, 404],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          post: (input: ExperimentalFederationProxyPostInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalFederationProxyPostOutput>(
+              {
+                method: "POST",
+                path: `/api/experimental/federation/proxy/${encodeURIComponent(input.name)}/${encodePath(input.path)}`,
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403, 404],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          put: (input: ExperimentalFederationProxyPutInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalFederationProxyPutOutput>(
+              {
+                method: "PUT",
+                path: `/api/experimental/federation/proxy/${encodeURIComponent(input.name)}/${encodePath(input.path)}`,
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403, 404],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          patch: (input: ExperimentalFederationProxyPatchInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalFederationProxyPatchOutput>(
+              {
+                method: "PATCH",
+                path: `/api/experimental/federation/proxy/${encodeURIComponent(input.name)}/${encodePath(input.path)}`,
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403, 404],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          delete: (input: ExperimentalFederationProxyDeleteInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalFederationProxyDeleteOutput>(
+              {
+                method: "DELETE",
+                path: `/api/experimental/federation/proxy/${encodeURIComponent(input.name)}/${encodePath(input.path)}`,
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403, 404],
+                empty: false,
+              },
+              requestOptions,
+            ),
+        },
       },
       preference: {
         get: (input: ExperimentalPreferenceGetInput, requestOptions?: RequestOptions) =>
