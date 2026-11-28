@@ -426,6 +426,10 @@ export type MachineVersion = string
 
 export type MachineUpdateState = "downloading" | "draining" | "restarting" | "up-to-date"
 
+export type FederationPeerName = string
+
+export type FederationPeerStatus = "online" | "offline" | "unauthorized"
+
 export type PushSettings = { paused: boolean; until?: number }
 
 export type PushDeviceID = string
@@ -1200,6 +1204,15 @@ export type MachineUpdateResult = {
   state: MachineUpdateState
   runningProcesses?: number
   activeForwards?: number
+}
+
+export type FederationPeer = {
+  name: FederationPeerName
+  url: string
+  status: FederationPeerStatus
+  checked: number
+  hostname?: string
+  version?: string
 }
 
 export type PushDeviceSettings = { default: PushLevel }
@@ -2971,6 +2984,7 @@ export type ConfigEntry =
           model_speeds?: boolean
           full_codemode?: boolean
           codemode_agents?: boolean
+          federation?: boolean
           machines?: boolean
           home_memory?: boolean
           project_overlay?: boolean
@@ -5366,6 +5380,40 @@ export type ExperimentalMachineUpdateInput = {
 }
 
 export type ExperimentalMachineUpdateOutput = { data: MachineUpdateResult }["data"]
+
+export type ExperimentalFederationPeerListOutput = { data: Array<FederationPeer> }["data"]
+
+export type ExperimentalFederationPeerAddInput = {
+  readonly name: string
+  readonly url: string
+  readonly password: string
+}
+
+export type ExperimentalFederationPeerAddOutput = { data: FederationPeer }["data"]
+
+export type ExperimentalFederationPeerRemoveInput = { readonly name: string }
+
+export type ExperimentalFederationPeerRemoveOutput = void
+
+export type ExperimentalFederationProxyGetInput = { readonly name: string; readonly path: string }
+
+export type ExperimentalFederationProxyGetOutput = any
+
+export type ExperimentalFederationProxyPostInput = { readonly name: string; readonly path: string }
+
+export type ExperimentalFederationProxyPostOutput = any
+
+export type ExperimentalFederationProxyPutInput = { readonly name: string; readonly path: string }
+
+export type ExperimentalFederationProxyPutOutput = any
+
+export type ExperimentalFederationProxyPatchInput = { readonly name: string; readonly path: string }
+
+export type ExperimentalFederationProxyPatchOutput = any
+
+export type ExperimentalFederationProxyDeleteInput = { readonly name: string; readonly path: string }
+
+export type ExperimentalFederationProxyDeleteOutput = any
 
 export type ExperimentalPreferenceGetInput = {
   readonly key:

@@ -19,6 +19,8 @@ export const dict = {
   "sidebar.sections.move": "Move to {{name}}",
   "sidebar.sections.empty": "Move projects here using their menu.",
   "sidebar.sections.more": "Show more",
+  "sidebar.federation.offline": "{{name}} is offline",
+  "sidebar.federation.newSessionOn": "New session on {{name}}",
   "sidebar.sections.retry": "Could not load sessions. Retry",
   "tasks.tree": "Task tree",
   "tasks.correspondence": "Task correspondence (latest 100)",

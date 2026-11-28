@@ -92,6 +92,11 @@ const Handlers = Runtime.handlers(Commands, {
     remove: () => import("./commands/handlers/machine/remove"),
     update: () => import("./commands/handlers/machine/update"),
   },
+  peer: {
+    add: () => import("./commands/handlers/peer/add"),
+    list: () => import("./commands/handlers/peer/list"),
+    remove: () => import("./commands/handlers/peer/remove"),
+  },
   pair: () => import("./commands/handlers/pair"),
   reload: () => import("./commands/handlers/reload"),
   session: {

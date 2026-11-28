@@ -21,6 +21,7 @@ import { makeArtifact } from "./artifact"
 import { makeBlob } from "./blob"
 import { makeBrowserTunnel } from "./experimental/browser-tunnel"
 import { makeAutomation } from "./automation"
+import { makeFederation } from "./federation"
 import { makeJob } from "./job"
 import { makeMachine, makeMachineLink } from "./machine"
 import { makeMediaGet } from "./media"
@@ -45,6 +46,7 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
     const machineLink = yield* makeMachineLink
     const browserTunnel = yield* makeBrowserTunnel
     const push = yield* makePush
+    const federation = yield* makeFederation
 
     return handlers
       .handleRaw("media.get", (ctx) => mediaGet(ctx.params.hash, ctx.request))
@@ -80,6 +82,14 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
       .handle("space.subscribe", (ctx) => space.subscribe(ctx.payload))
       .handle("space.unsubscribe", (ctx) => space.unsubscribe(ctx.payload))
       .handle("space.reset", () => space.reset())
+      .handle("federation.peer.list", (ctx) => federation.list(ctx.request))
+      .handle("federation.peer.add", (ctx) => federation.add(ctx.payload, ctx.request))
+      .handle("federation.peer.remove", (ctx) => federation.remove(ctx.params.name, ctx.request))
+      .handleRaw("federation.proxy.get", (ctx) => federation.proxy(ctx.params.name, ctx.request))
+      .handleRaw("federation.proxy.post", (ctx) => federation.proxy(ctx.params.name, ctx.request))
+      .handleRaw("federation.proxy.put", (ctx) => federation.proxy(ctx.params.name, ctx.request))
+      .handleRaw("federation.proxy.patch", (ctx) => federation.proxy(ctx.params.name, ctx.request))
+      .handleRaw("federation.proxy.delete", (ctx) => federation.proxy(ctx.params.name, ctx.request))
       .handle("artifacts.providers", (ctx) => artifact.providers(ctx.query, ctx.request))
       .handle("artifacts.list", (ctx) => artifact.list(ctx.query, ctx.request))
       .handle("artifacts.create", (ctx) => artifact.create(ctx.query, ctx.payload, ctx.request))

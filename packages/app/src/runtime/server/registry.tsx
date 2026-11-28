@@ -1,7 +1,7 @@
 import { createSimpleContext } from "@opencode/ui/context"
 import { useLanguage } from "@/runtime/i18n/language"
 import { batch, createMemo } from "solid-js"
-import { reconcile, type SetStoreFunction, type Store } from "solid-js/store"
+import { createStore, reconcile, type SetStoreFunction, type Store } from "solid-js/store"
 import { Persist, persisted } from "@/runtime/persistence/storage"
 import { ServerScope } from "@/runtime/server/scope"
 import { sameLoopbackServer } from "./loopback"
@@ -122,6 +122,24 @@ export function resolveServerList(input: {
   return [...deduped.values()]
 }
 
+/**
+ * The peers a server federates with, each reached through that server's proxy route with the server's own
+ * credential, so a browser never needs the peer's address or password.
+ */
+export function federatedServers(parent: ServerConnection.Any, peers: ReadonlyArray<string>): ServerConnection.Federated[] {
+  const http = ServerConnection.http(parent)
+
+  if (!http) return []
+
+  return peers.map((peer) => ({
+    type: "http",
+    http: { url: `${http.url.replace(/\/+$/, "")}/api/experimental/federation/proxy/${encodeURIComponent(peer)}`, password: http.password },
+    ...(parent.type === "http" && parent.authToken ? { authToken: parent.authToken } : {}),
+    displayName: peer,
+    federation: { parent: ServerConnection.key(parent), peer },
+  }))
+}
+
 export function canRemoveServer(input: {
   key: ServerConnection.Key
   provided?: Array<ServerConnection.Any>
@@ -181,8 +199,14 @@ export namespace ServerConnection {
     connect?: () => Promise<boolean>
   } & Base
 
+  // A peer of a server, reached through that server's federation proxy. Derived from the server's peer list, never stored.
+  export type Federated = Http & { federation: { parent: Key; peer: string } }
+
+  export const federated = (conn?: Any): conn is Federated => !!conn && "federation" in conn
+
   export type Any =
     | Http
+    | Federated
     // All these are desktop-only
     | (Sidecar | Plugin)
 
@@ -219,6 +243,9 @@ export namespace ServerConnection {
 
     if (builtin(conn)) return true
 
+    // A peer's proxy URL starts with the local server's address, but the peer's files are on another machine.
+    if (federated(conn)) return false
+
     return conn.type === "http" && sameLoopbackServer(conn.http.url, ownUrl)
   }
 }
@@ -239,8 +266,21 @@ export const { use: useServers, provider: ServersProvider } = createSimpleContex
 
     const language = useLanguage()
 
+    // Peer names per server key, as each server's federation route last listed them.
+    const [peers, setPeers] = createStore<Record<string, string[]>>({})
+
     const allServers = createMemo((): Array<ServerConnection.Any> => {
-      return resolveServerList({ stored: store.list, props: props.servers })
+      const listed = resolveServerList({ stored: store.list, props: props.servers })
+      const keys = new Set(listed.map(ServerConnection.key))
+
+      return [
+        ...listed,
+        ...listed.flatMap((conn) =>
+          federatedServers(conn, peers[ServerConnection.key(conn)] ?? []).filter(
+            (peer) => !keys.has(ServerConnection.key(peer)),
+          ),
+        ),
+      ]
     })
 
     const visibleServers = createMemo(() => resolveVisibleServers({ servers: allServers(), hidden: store.hidden }))
@@ -359,6 +399,10 @@ export const { use: useServers, provider: ServersProvider } = createSimpleContex
 
         return current(conn) && label(conn) !== text ? text : undefined
       },
+      /** Replaces the peers a server federates with, from that server's peer list. */
+      setPeers(key: ServerConnection.Key, names: string[]) {
+        setPeers(key, reconcile(names))
+      },
       setHostname(key: ServerConnection.Key, hostname: string) {
         if (store.hostnames[key] !== hostname) setStore("hostnames", key, hostname)
       },
@@ -368,3 +412,4 @@ export const { use: useServers, provider: ServersProvider } = createSimpleContex
     }
   },
 })
+

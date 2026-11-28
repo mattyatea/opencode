@@ -324,6 +324,21 @@ import type {
   ExperimentalMachineRemoveOutput,
   ExperimentalMachineUpdateInput,
   ExperimentalMachineUpdateOutput,
+  ExperimentalFederationPeerListOutput,
+  ExperimentalFederationPeerAddInput,
+  ExperimentalFederationPeerAddOutput,
+  ExperimentalFederationPeerRemoveInput,
+  ExperimentalFederationPeerRemoveOutput,
+  ExperimentalFederationProxyGetInput,
+  ExperimentalFederationProxyGetOutput,
+  ExperimentalFederationProxyPostInput,
+  ExperimentalFederationProxyPostOutput,
+  ExperimentalFederationProxyPutInput,
+  ExperimentalFederationProxyPutOutput,
+  ExperimentalFederationProxyPatchInput,
+  ExperimentalFederationProxyPatchOutput,
+  ExperimentalFederationProxyDeleteInput,
+  ExperimentalFederationProxyDeleteOutput,
   ExperimentalPreferenceGetInput,
   ExperimentalPreferenceGetOutput,
   ExperimentalPreferenceSetInput,
@@ -2110,6 +2125,61 @@ const EndpointExperimentalMachineUpdate =
       ),
     )
 
+const EndpointExperimentalFederationPeerList = (raw: RawClient["server.experimental"]) => () =>
+  preserveEffect<ExperimentalFederationPeerListOutput>()(
+    raw["federation.peer.list"]({}).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointExperimentalFederationPeerAdd =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalFederationPeerAddInput) =>
+    preserveEffect<ExperimentalFederationPeerAddOutput>()(
+      raw["federation.peer.add"]({
+        payload: { name: input["name"], url: input["url"], password: input["password"] },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalFederationPeerRemove =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalFederationPeerRemoveInput) =>
+    preserveEffect<ExperimentalFederationPeerRemoveOutput>()(
+      raw["federation.peer.remove"]({ params: { name: input["name"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalFederationProxyGet =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalFederationProxyGetInput) =>
+    preserveEffect<ExperimentalFederationProxyGetOutput>()(
+      raw["federation.proxy.get"]({ params: { name: input["name"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalFederationProxyPost =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalFederationProxyPostInput) =>
+    preserveEffect<ExperimentalFederationProxyPostOutput>()(
+      raw["federation.proxy.post"]({ params: { name: input["name"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalFederationProxyPut =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalFederationProxyPutInput) =>
+    preserveEffect<ExperimentalFederationProxyPutOutput>()(
+      raw["federation.proxy.put"]({ params: { name: input["name"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalFederationProxyPatch =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalFederationProxyPatchInput) =>
+    preserveEffect<ExperimentalFederationProxyPatchOutput>()(
+      raw["federation.proxy.patch"]({ params: { name: input["name"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalFederationProxyDelete =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalFederationProxyDeleteInput) =>
+    preserveEffect<ExperimentalFederationProxyDeleteOutput>()(
+      raw["federation.proxy.delete"]({ params: { name: input["name"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
 const EndpointExperimentalPreferenceGet =
   (raw: RawClient["server.experimental"]) => (input: ExperimentalPreferenceGetInput) =>
     preserveEffect<ExperimentalPreferenceGetOutput>()(
@@ -2293,6 +2363,20 @@ const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
     add: EndpointExperimentalMachineAdd(raw),
     remove: EndpointExperimentalMachineRemove(raw),
     update: EndpointExperimentalMachineUpdate(raw),
+  },
+  federation: {
+    peer: {
+      list: EndpointExperimentalFederationPeerList(raw),
+      add: EndpointExperimentalFederationPeerAdd(raw),
+      remove: EndpointExperimentalFederationPeerRemove(raw),
+    },
+    proxy: {
+      get: EndpointExperimentalFederationProxyGet(raw),
+      post: EndpointExperimentalFederationProxyPost(raw),
+      put: EndpointExperimentalFederationProxyPut(raw),
+      patch: EndpointExperimentalFederationProxyPatch(raw),
+      delete: EndpointExperimentalFederationProxyDelete(raw),
+    },
   },
   preference: { get: EndpointExperimentalPreferenceGet(raw), set: EndpointExperimentalPreferenceSet(raw) },
   push: {
