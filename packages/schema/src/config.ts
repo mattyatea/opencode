@@ -130,14 +130,19 @@ export class Info extends Schema.Class<Info>("Config.Info")({
 
 /** Global config fields a client may change. An omitted field is left alone; null removes it. */
 export const Patch = Schema.Struct({
-  shell: Schema.NullOr(Schema.String).pipe(Schema.optional),
+  shell: Schema.NullOr(Schema.String).pipe(optional),
   voice: Schema.Struct({
-    provider: Schema.NullOr(ConfigVoice.Provider).pipe(Schema.optional),
+    provider: Schema.NullOr(ConfigVoice.Provider).pipe(optional),
     /** `voice.chatgpt.voice` */
-    chatgpt_voice: Schema.NullOr(Schema.String).pipe(Schema.optional),
+    chatgpt_voice: Schema.NullOr(Schema.String).pipe(optional),
     /** `voice.work_model` */
-    work_model: Schema.NullOr(Schema.String).pipe(Schema.optional),
-  }).pipe(Schema.optional),
+    work_model: Schema.NullOr(Schema.String).pipe(optional),
+  }).pipe(optional),
+  agents: Schema.Struct({
+    title: Schema.Struct({
+      model: Schema.NullOr(ConfigModel.Short).pipe(optional),
+    }).pipe(optional),
+  }).pipe(optional),
 }).annotate({ identifier: "Config.Patch" })
 export interface Patch extends Schema.Schema.Type<typeof Patch> {}
 

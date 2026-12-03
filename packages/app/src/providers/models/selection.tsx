@@ -782,7 +782,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
   },
 })
 
-type OptionalSelection = "trackSessionCommit" | "preview" | "standard" | "speed"
+type OptionalSelection = "trackSessionCommit" | "preview" | "standard" | "speed" | "sessionID"
 
 export type ModelSelection = Omit<ReturnType<typeof useLocal>["model"], OptionalSelection> &
   Partial<Pick<ReturnType<typeof useLocal>["model"], OptionalSelection>>

@@ -2,6 +2,7 @@ import { describe, expect } from "bun:test"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Config } from "@opencode/core/config"
 import { Location } from "@opencode/core/location"
+import { PermissionPolicy } from "@opencode/core/permission/policy"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { Tool } from "@opencode/core/tool"
@@ -158,10 +159,10 @@ describe("CodeModeTools", () => {
   it.effect("falls back to native tools when execute is denied and filters denied leaves", () =>
     Effect.gen(function* () {
       const tools = yield* setup(true)
-      const disabled = yield* tools.snapshot([{ action: "execute", resource: "*", effect: "deny" }])
+      const disabled = yield* tools.snapshot(PermissionPolicy.fromRules([{ action: "execute", resource: "*", effect: "deny" }]))
       expect(disabled.codeModeCatalog).toBeUndefined()
       expect(disabled.definitions.map((tool) => tool.name)).toEqual(expect.arrayContaining([...names, ...native]))
-      const filtered = yield* tools.snapshot([{ action: "read", resource: "*", effect: "deny" }])
+      const filtered = yield* tools.snapshot(PermissionPolicy.fromRules([{ action: "read", resource: "*", effect: "deny" }]))
       expect(
         codeModeListings(filtered.codeModeCatalog ?? { tools: [] })
           .map((entry) => entry.path)

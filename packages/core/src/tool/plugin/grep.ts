@@ -4,11 +4,13 @@ import type { Context } from "@opencode/plugin/effect/plugin"
 import { ToolFailure } from "@opencode/ai/effect"
 import { Effect, Schema } from "effect"
 import path from "path"
+import { Config } from "../../config.js"
 import { FileSystem } from "../../filesystem.js"
 import { Location } from "../../location.js"
 import { FileAccess } from "../../file-access.js"
 import { Permission } from "../../permission.js"
 import { Ripgrep } from "../../ripgrep.js"
+import { ToolOutput } from "../../tool-output.js"
 import { NonNegativeInt, RelativePath } from "../../schema.js"
 import { ToolSearch } from "../search.js"
 
@@ -53,35 +55,59 @@ export const Output = Schema.Array(
 )
 type EncodedOutput = typeof Output.Encoded
 
-/** Format raw search matches into concise model content. */
-export const toModelContent = (matches: EncodedOutput, truncated = false) => {
-  const count = matches.filter((match) => !("context" in match && match.context)).length
+type EncodedMatch = Extract<EncodedOutput[number], { readonly entry: unknown }>
+
+const isContext = (match: EncodedOutput[number]) => "context" in match && match.context === true
+
+// A line longer than the limit is previewed as a window around its first match, which can hide the others.
+const note = (match: EncodedMatch) => {
+  const count = match.submatches.length
+  if (count < 2 || match.text.length <= Ripgrep.MAX_LINE_CHARS) return ""
+  return ` (${count < Ripgrep.MAX_SUBMATCHES ? count : `${count}+`} matches, showing the first)`
+}
+
+const notice = (shown: number) =>
+  `(Results are truncated: showing first ${shown} results. Consider using a more specific path or pattern.)`
+
+// Shows whole matches up to the tool output byte limit, leaving room for the truncation notice. Context lines and
+// file paths (output="files") are shown as they come, but only matches count toward "Found" and the notice.
+const render = (matches: EncodedOutput, truncated: boolean, maxBytes = ToolOutput.MAX_BYTES) => {
+  const total = matches.filter((match) => !isContext(match)).length
   const lines =
     matches.length === 0
       ? ["No matches found"]
       : matches.some((match) => "entry" in match)
-        ? [`Found ${count} matches`]
+        ? [`Found ${total} matches`]
         : []
+  const budget = maxBytes - Buffer.byteLength(`\n\n${notice(total)}`)
+  let bytes = lines.reduce((size, line) => size + Buffer.byteLength(line) + 1, 0)
   let current = ""
+  let shown = 0
+  let rendered = 0
   for (const match of matches) {
-    if (!("entry" in match)) {
-      lines.push(match.path)
-      continue
-    }
-    if (current !== match.entry.path) {
-      if (current) lines.push("")
-      current = match.entry.path
-      lines.push(`${match.entry.path}:`)
-    }
-    lines.push(`  ${match.context ? "Context" : "Line"} ${match.line}: ${match.text}`)
+    const next = !("entry" in match)
+      ? [match.path]
+      : [
+          ...(current === match.entry.path ? [] : [...(current ? [""] : []), `${match.entry.path}:`]),
+          match.context
+            ? `  Context ${match.line}: ${match.text}`
+            : `  Line ${match.line}${note(match)}: ${match.text}`,
+        ]
+    const size = next.reduce((total, line) => total + Buffer.byteLength(line) + 1, 0)
+    if (bytes + size > budget) break
+    bytes += size
+    lines.push(...next)
+    if ("entry" in match) current = match.entry.path
+    rendered++
+    if (!isContext(match)) shown++
   }
-  if (truncated)
-    lines.push(
-      "",
-      `(Results are truncated: showing first ${count} results. Consider using a more specific path or pattern.)`,
-    )
-  return lines.join("\n")
+  const cut = truncated || rendered < matches.length
+  if (cut) lines.push("", notice(shown))
+  return { content: lines.join("\n"), truncated: cut }
 }
+
+/** Format raw search matches into concise model content. */
+export const toModelContent = (matches: EncodedOutput, truncated = false) => render(matches, truncated).content
 
 /** Grep leaf that defaults its filesystem root to the active Location. */
 export const Plugin = {
@@ -91,6 +117,7 @@ export const Plugin = {
     const location = yield* Location.Service
     const access = yield* FileAccess.Service
     const permission = yield* Permission.Service
+    const config = yield* Config.Service
 
     yield* ctx.tool
       .transform((editor) =>
@@ -174,11 +201,11 @@ export const Plugin = {
                       },
                 ),
                 truncated: result.truncated,
+                maxBytes: Config.latest(yield* config.entries(), "tool_output")?.max_bytes,
               }
             }).pipe(
-              Effect.map((result) => ({
-                output: result.matches,
-                content: toModelContent(
+              Effect.map((result) => {
+                const rendered = render(
                   result.matches.map((match) => ({
                     ...match,
                     ...("entry" in match
@@ -186,12 +213,17 @@ export const Plugin = {
                       : { path: path.resolve(location.directory, match.path) }),
                   })),
                   result.truncated,
-                ),
-                metadata: {
-                  matches: result.matches.filter((match) => !("context" in match && match.context)).length,
-                  truncated: result.truncated,
-                },
-              })),
+                  result.maxBytes,
+                )
+                return {
+                  output: result.matches,
+                  content: rendered.content,
+                  metadata: {
+                    matches: result.matches.filter((match) => !isContext(match)).length,
+                    truncated: rendered.truncated,
+                  },
+                }
+              }),
               Effect.mapError((error) => {
                 if (error instanceof ToolFailure) return error
                 if (error instanceof Ripgrep.InvalidGlobError)

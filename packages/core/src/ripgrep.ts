@@ -18,8 +18,8 @@ import { RipgrepBinary } from "./ripgrep/binary.js"
  */
 
 const ERROR_BYTES = 8 * 1024
-const MAX_SUBMATCHES = 100
-const MAX_LINE_CHARS = 2_000
+export const MAX_SUBMATCHES = 100
+export const MAX_LINE_CHARS = 2_000
 const MAX_CONTEXT_LINES = 1_000
 const MAX_CONTEXT_CHARS = 200_000
 
@@ -56,6 +56,31 @@ type RawMatchData = {
 }
 
 export type ContextMatch = Match & { readonly context?: boolean }
+
+// A long line shows the part around its first match, not its start, which may be far from the match.
+const around = (text: string, at: number) => {
+  const start = Math.max(0, Math.min(at - MAX_LINE_CHARS / 2, text.length - MAX_LINE_CHARS))
+  const rest = TextBoundary.tail(text, text.length - start)
+  return (
+    (start > 0 ? "..." : "") + TextBoundary.head(rest, MAX_LINE_CHARS) + (rest.length > MAX_LINE_CHARS ? "..." : "")
+  )
+}
+
+// rg reports a match's start as a byte offset into the line, which is also its index when the line is ASCII.
+const preview = (data: typeof RawData.Type, match = 0) => {
+  if ("text" in data)
+    return data.text.length <= MAX_LINE_CHARS
+      ? data.text
+      : around(
+          data.text,
+          Buffer.byteLength(data.text) === data.text.length
+            ? match
+            : new TextEncoder().encodeInto(data.text, new Uint8Array(match)).read,
+        )
+  const bytes = Buffer.from(data.bytes, "base64")
+  const text = bytes.toString("utf8")
+  return text.length <= MAX_LINE_CHARS ? text : around(text, bytes.subarray(0, match).toString("utf8").length)
+}
 
 export class Error extends Schema.TaggedError<Error>()("Ripgrep.Error", {
   message: Schema.String,
@@ -147,9 +172,15 @@ const layer = Layer.effect(
     }) => {
       const program = Effect.scoped(
         Effect.gen(function* () {
-          // Hosted environments will resolve rg through their driver image; the spawner is the execution seam.
+          const command = !input.environment.rg
+            ? yield* failure(`Search is not available on ${input.environment.id} yet.`)
+            : input.environment.local
+              ? yield* binary.filepath
+              : yield* input.environment.rg.pipe(
+                  Effect.mapError((cause) => failure(`Unable to resolve ripgrep on ${input.environment.id}`, cause)),
+                )
           const handle = yield* input.environment.spawner.spawn(
-            ChildProcess.make(yield* binary.filepath, input.args, { cwd: input.cwd, extendEnv: true, stdin: "ignore" }),
+            ChildProcess.make(command, input.args, { cwd: input.cwd, extendEnv: true, stdin: "ignore" }),
           )
           const stderrFiber = yield* collectStream(handle.stderr, ERROR_BYTES).pipe(
             Effect.map((output) => output.buffer.toString("utf8")),
@@ -250,12 +281,8 @@ const layer = Layer.effect(
                 Effect.map((match) => ({
                   ...match.data,
                   context: match.type === "context",
-                  lines: {
-                    text:
-                      rawText(match.data.lines).length > MAX_LINE_CHARS
-                        ? TextBoundary.head(rawText(match.data.lines), MAX_LINE_CHARS) + "..."
-                        : rawText(match.data.lines),
-                  },
+                  // Context output keeps previews at the line start, so its clipped submatch offsets stay valid.
+                  lines: { text: preview(match.data.lines, context ? 0 : match.data.submatches[0]?.start) },
                   path: { text: normalizePath(rawText(match.data.path)) },
                   submatches: match.data.submatches.slice(0, MAX_SUBMATCHES).map((submatch) =>
                     context

@@ -28,7 +28,7 @@ import {
   type ComposerInteractionState,
   type ComposerSavedDraft,
 } from "../suggestions/machine"
-import { getCursorPosition, setCursorPosition } from "./dom"
+import { getCursorPosition, setCursorPosition, setSelectionRange } from "./dom"
 import { clonePrompt, isAttachment, promptLength } from "../prompt-parts"
 import type { ComposerDelivery, ComposerQueue } from "../adapter"
 import { isCommentItem } from "../state"
@@ -124,7 +124,7 @@ export function createComposerEditor(input: {
   let submitGuard: (() => Promise<void> | undefined) | undefined
   let fileInput: HTMLInputElement | undefined
   let focusFrame: number | undefined
-  let focusRequest: { cursor: number } | undefined
+  let focusRequest: { cursor: number; selectionEnd?: number } | undefined
 
   const cancelFocus = () => {
     if (focusFrame === undefined) return
@@ -142,6 +142,13 @@ export function createComposerEditor(input: {
     if (!editor) return
 
     editor.focus()
+
+    if (request.selectionEnd !== undefined && request.selectionEnd > request.cursor) {
+      setSelectionRange(editor, request.cursor, request.selectionEnd)
+
+      return
+    }
+
     setCursorPosition(editor, request.cursor)
   }
 
@@ -568,9 +575,9 @@ export function createComposerEditor(input: {
     if (contextList.grouped.state === "ready" && contextList.flat().length === 0) dispatch({ type: "popover.close" })
   })
 
-  const restoreFocus = (cursor = draft.state.cursor ?? promptLength(draft.state.prompt)) => {
+  const restoreFocus = (cursor = draft.state.cursor ?? promptLength(draft.state.prompt), selectionEnd?: number) => {
     cancelFocus()
-    focusRequest = { cursor }
+    focusRequest = { cursor, selectionEnd }
     focusFrame = requestAnimationFrame(flushFocus)
   }
 

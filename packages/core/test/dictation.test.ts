@@ -3,7 +3,7 @@ import { Dictation } from "@opencode/core/dictation"
 import { Flag } from "@opencode/core/flag"
 import { Generate } from "@opencode/core/generate"
 import type { Model } from "@opencode/core/model"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Stream } from "effect"
 import { testEffect } from "./lib/effect"
 
 const prompts: { prompt: string; model?: Model.Ref }[] = []
@@ -31,7 +31,8 @@ const flags = (enabled: boolean) =>
   Layer.succeed(
     Flag.Service,
     Flag.Service.of({
-      resolve: () => ({}) as never,
+      current: () => ({}) as never,
+      changes: () => Stream.empty,
       all: Effect.succeed({} as never),
       enabled: () => Effect.succeed(enabled),
     }),
