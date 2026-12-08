@@ -31,6 +31,7 @@ const gateway = Layer.mock(SessionToolGateway.Service, {
   execute: (input) => {
     calls.push({ name: input.name, input: input.input })
     if (input.name === "fail") return Effect.fail(new Tool.Error({ message: "it failed" }))
+    if (input.name === "die") return Effect.die(new Error("boom"))
     return Effect.succeed({
       content: [
         { type: "text" as const, text: "done" },
@@ -117,6 +118,14 @@ it.effect("runs tools/call and maps content and failures", () =>
       params: { name: "fail" },
     })
     expect(failed.result).toEqual({ content: [{ type: "text", text: "it failed" }], isError: true })
+
+    const died: any = yield* McpServe.handle(sessionID, {
+      jsonrpc: "2.0",
+      id: "c",
+      method: "tools/call",
+      params: { name: "die" },
+    })
+    expect(died.result).toEqual({ content: [{ type: "text", text: "boom" }], isError: true })
   }),
 )
 

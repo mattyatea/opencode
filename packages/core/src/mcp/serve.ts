@@ -2,7 +2,7 @@ export * as McpServe from "./serve.js"
 
 import type { ToolDefinition } from "@opencode/ai/effect"
 import { isRecord } from "@opencode/util/record"
-import { Effect } from "effect"
+import { Cause, Effect } from "effect"
 import { awaitActivation } from "../plugin/service.js"
 import type { SessionSchema } from "../session/schema.js"
 import { SessionToolGateway } from "../session/tool-gateway.js"
@@ -64,15 +64,29 @@ export const handle = Effect.fn("McpServe.handle")(function* (
   return yield* guarded(sessionID, message, options)
 })
 
-// A failure outside a tool call, such as a Session whose agent no longer exists, answers that request with an error.
+// A failure or defect outside a tool call, such as a Session whose agent no longer exists, answers that request with an
+// error; an interruption stays one. (An interrupt-only cause carries no typed failure.)
 const guarded = (sessionID: SessionSchema.ID, message: unknown, options: Options) =>
   one(sessionID, message, options).pipe(
-    Effect.catch((failure) =>
-      Effect.succeed(
-        error(isRecord(message) && isId(message.id) ? message.id : null, ErrorCode.InternalError, failure.message),
-      ),
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.failCause(cause as Cause.Cause<never>)
+        : Effect.succeed(
+            error(
+              isRecord(message) && isId(message.id) ? message.id : null,
+              ErrorCode.InternalError,
+              causeMessage(cause),
+            ),
+          ),
     ),
   )
+
+const causeMessage = (cause: Cause.Cause<unknown>) => {
+  const squashed = Cause.squash(cause)
+  if (squashed instanceof globalThis.Error) return squashed.message
+  if (isRecord(squashed) && typeof squashed.message === "string") return squashed.message
+  return String(squashed)
+}
 
 const one = Effect.fnUntraced(function* (sessionID: SessionSchema.ID, message: unknown, options: Options) {
   if (!isRecord(message) || message.jsonrpc !== "2.0" || typeof message.method !== "string") {
@@ -105,12 +119,17 @@ const one = Effect.fnUntraced(function* (sessionID: SessionSchema.ID, message: u
     case "tools/call": {
       if (typeof params.name !== "string" || params.name === "")
         return error(id, ErrorCode.InvalidParams, "tools/call needs a tool name")
-      const outcome = yield* gateway
+      // A tool's failure, or a defect, answers as a failed call, as a model step records it; an interruption stays one.
+      return yield* gateway
         .execute({ sessionID, name: params.name, input: isRecord(params.arguments) ? params.arguments : {} })
-        .pipe(Effect.result)
-      if (outcome._tag === "Failure")
-        return result(id, { content: [{ type: "text", text: outcome.failure.message }], isError: true })
-      return result(id, called(outcome.success))
+        .pipe(
+          Effect.map((value) => result(id, called(value))),
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.failCause(cause as Cause.Cause<never>)
+              : Effect.succeed(result(id, { content: [{ type: "text", text: causeMessage(cause) }], isError: true })),
+          ),
+        )
     }
     default:
       return error(id, ErrorCode.MethodNotFound, `Method not found: ${message.method}`)
