@@ -100,11 +100,16 @@ def listen(session, audio):
     global vad
     if not len(audio) or np.sqrt(np.mean(audio * audio)) < SILENT_RMS:
         return np.zeros(len(audio) // FRAME, dtype=np.float32)
+    import mlx.core as mx
+
     if vad is None:
         from mlx_audio.vad import load as load_vad
 
+        # MLX keeps freed buffers for reuse and never returns them. Each partial pass decodes a different length, so
+        # the fast model's cache grew by gigabytes over a day while the worker sat idle. Decoding without the cache
+        # measured no slower. Every model loads after the VAD, so this covers them all.
+        mx.set_cache_limit(0)
         vad = load_vad(VAD_MODEL)
-    import mlx.core as mx
 
     scores = []
     for start in range(0, len(audio), FRAME):
