@@ -14,6 +14,8 @@ export const Meter = Schema.Struct({
   usedPercent: Schema.Number,
   /** When the window resets, in epoch milliseconds. */
   resetsAt: optional(Schema.Number),
+  /** The window's length in seconds, so the app can tell how fast it is being used up. */
+  windowSeconds: optional(Schema.Number),
   /** The provider reports the limit as hit. */
   limited: optional(Schema.Boolean),
 }).annotate({ identifier: "ProviderUsage.Meter" })
@@ -39,8 +41,8 @@ export const Snapshot = Schema.Struct({
 }).annotate({ identifier: "ProviderUsage.Snapshot" })
 
 /**
- * The provider usage plugin's RPC. `snapshot` returns the subscription usage of OpenCode Go, Codex, xAI and Claude,
- * cached for five minutes unless `fresh` is set.
+ * The provider usage plugin's RPC. `snapshot` returns the subscription usage of OpenCode Go, Codex, xAI, Claude and
+ * each Antigravity account, cached for five minutes unless `fresh` is set.
  */
 export const Definition = Rpc.define({
   id: "opencode.provider-usage",

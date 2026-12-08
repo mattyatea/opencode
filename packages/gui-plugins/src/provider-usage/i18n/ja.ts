@@ -1,5 +1,6 @@
 export default {
   title: "プランの使用量上限",
+  otherProviders: "ほかのプロバイダー",
   empty: "使用量",
   refresh: "更新",
   "mode.used": "使用量",
@@ -12,4 +13,9 @@ export default {
   resetsAt: "{{time}}にリセット",
   reset: "リセット済み",
   checkedAt: "{{time}} に更新",
+  "pace.over": "{{time}}ごろ上限 · ペース {{ratio}}×",
+  "pace.used": "リセット時 約{{percent}}% · ペース {{ratio}}×",
+  "pace.remaining": "リセット時 残り約{{percent}}% · ペース {{ratio}}×",
+  "pace.hint":
+    "この期間のここまでの平均ペースで使い続けた場合の見込みです。1.0×でリセットちょうどに上限に届きます。目盛りは均等に使った場合の現在位置です。",
 }
