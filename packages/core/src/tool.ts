@@ -113,6 +113,11 @@ export interface Snapshot {
   /** The registry namespace of each advertised definition, keyed by its advertised name. */
   readonly namespaces?: ReadonlyMap<string, string>
   readonly codeModeCatalog?: CodeModeCatalog.Inventory
+  /**
+   * The definitions of the tools this request offers only inside Code Mode, as a direct call to one of them by name
+   * decodes its input. Built on demand, for clients that list every tool flat, such as `opencode mcp serve`.
+   */
+  readonly codeModeDefinitions?: () => ReadonlyArray<ToolDefinition>
   readonly execute: (input: {
     readonly sessionID: SessionSchema.ID
     readonly agent: Agent.ID
@@ -410,7 +415,13 @@ const layer = Layer.effect(
                 return { tool, inventory, catalog: entry.value, definition: entry.definition }
               })()
           return {
-            ...(codemode === undefined ? {} : { codeModeCatalog: codemode.catalog }),
+            ...(codemode === undefined
+              ? {}
+              : {
+                  codeModeCatalog: codemode.catalog,
+                  codeModeDefinitions: () =>
+                    codemodeEntries.map(([, tool]) => ToolDefinition.make(definition(tool, true))),
+                }),
             namespaces: new Map(
               Array.from(direct).flatMap(([name, tool]) => {
                 const namespace = tool.options?.namespace

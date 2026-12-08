@@ -22,6 +22,9 @@ import { Location } from "../location.js"
 import { LocationServiceMap } from "../location-service-map.js"
 import { Model } from "../model.js"
 import { Mcp } from "../mcp/index.js"
+import { McpServe } from "../mcp/serve.js"
+import { SessionToolGateway } from "../session/tool-gateway.js"
+import { isRecord } from "@opencode/util/record"
 import { Session } from "../session.js"
 import { InstructionEntry } from "../session/instruction-entry.js"
 import { PersistentPty } from "../persistent-pty.js"
@@ -41,6 +44,7 @@ import { WorktreeStrategies } from "../worktree/strategies.js"
 import { Generate } from "../generate.js"
 import { Permission } from "../permission.js"
 import { PluginHooks } from "./hooks.js"
+import { Service as PluginService } from "./service.js"
 import type { Interface } from "../plugin.js"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 
@@ -121,6 +125,15 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
             : Effect.fail(new Error(`Permission request not found: ${input.requestID}`)),
         ),
       )
+
+  // A Session's tools run with its own Location's services, whichever Location this plugin instance serves.
+  const atSession = <A, E>(
+    sessionID: Session.ID,
+    effect: Effect.Effect<A, E, SessionToolGateway.Service | PluginService>,
+  ) =>
+    sessions
+      .get(sessionID)
+      .pipe(Effect.flatMap((session) => effect.pipe(Effect.provide(locations.get(session.location)))))
 
   const decodeWorktree = Schema.decodeUnknownEffect(Worktree.Info)
   const decodeWorktrees = Schema.decodeUnknownEffect(Schema.Array(Worktree.ListEntry))
@@ -484,6 +497,28 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
         return response(mcp.servers())
       },
       reload: mcp.reload,
+      serve: (input) =>
+        atSession(
+          input.sessionID,
+          McpServe.handle(input.sessionID, input.message, {
+            tools: input.tools,
+            exclude: input.exclude,
+            version: app.version,
+          }),
+        ).pipe(
+          Effect.catch((error) =>
+            Effect.succeed(
+              McpServe.error(
+                isRecord(input.message) &&
+                  (typeof input.message.id === "string" || typeof input.message.id === "number")
+                  ? input.message.id
+                  : null,
+                McpServe.ErrorCode.InternalError,
+                error.message,
+              ),
+            ),
+          ),
+        ),
       transform: (callback) =>
         mcp.transform((editor) => {
           callback({
@@ -554,6 +589,15 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
       transform: tools.transform,
       reload: tools.reload,
       list: tools.list,
+      execute: (input) =>
+        atSession(
+          input.sessionID,
+          Effect.flatMap(SessionToolGateway.Service, (gateway) => gateway.execute(input)),
+        ).pipe(
+          Effect.catch((error) =>
+            Effect.fail(error instanceof Tool.Error ? error : new Tool.Error({ message: error.message, error })),
+          ),
+        ),
       hook: (name, callback) => hooks.register("tool", name, callback),
     },
     vcs: {

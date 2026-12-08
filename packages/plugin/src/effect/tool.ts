@@ -60,10 +60,28 @@ export interface ToolFailures extends Record<keyof ToolHooks, unknown> {
   readonly "execute.after": never
 }
 
+export interface ToolExecuteInput {
+  readonly sessionID: Session.ID
+  /** An effective tool name (`read`, `acme_greeting`), a Code Mode path (`acme.greeting`), or `execute` for Code Mode. */
+  readonly name: string
+  readonly input?: unknown
+  /** The call's ID, which permission requests name; generated when absent. */
+  readonly id?: string
+  /** The assistant message the call belongs to; the Session's newest assistant message when absent. */
+  readonly messageID?: SessionMessage.ID
+}
+
 export interface ToolDomain {
   readonly transform: Transform<ToolEditor>
   readonly reload: () => Effect.Effect<void>
   /** Currently registered tools, after every transform, keyed by effective name. */
   readonly list: () => Effect.Effect<readonly (Tool.Info & { readonly id: string })[]>
+  /**
+   * Runs a tool for a Session outside a model step, the way a call from the Session's model runs: with the tools,
+   * agent, and permissions of the Session, `execute.before` and `execute.after` hooks, Code Mode, and the server's MCP
+   * connections. Permission requests show on the Session and the call waits for them. Fails with `Tool.Error` when
+   * the tool fails, is not available to the Session, or the user declines it.
+   */
+  readonly execute: (input: ToolExecuteInput) => Effect.Effect<Tool.Result, Tool.Error>
   readonly hook: Hooks<ToolHooks, ToolFailures>
 }

@@ -989,6 +989,23 @@ const tools = await ctx.tool.list()
 const read = tools.find((tool) => tool.id === "read")
 ```
 
+Run a tool for a session outside a model step. The call takes the path a call from the session's model takes: the
+session's agent and permissions, `execute.before` and `execute.after` hooks, Code Mode, and the server's MCP
+connections. Its permission requests show on the session and the call waits for them. It rejects with `Tool.Error`
+when the tool fails, is not available to the session, or the user declines it. Do not call it while the plugin
+activates.
+
+```ts
+const result = await ctx.tool.execute({ sessionID, name: "read", input: { path: "README.md" } })
+```
+
+`ctx.mcp.serve` answers MCP JSON-RPC messages as OpenCode's own MCP server for a session, the server
+`opencode mcp serve` exposes. A plugin can put it behind its own transport for an agent it runs.
+
+```ts
+const response = await ctx.mcp.serve({ sessionID, message: { jsonrpc: "2.0", id: 1, method: "tools/list" } })
+```
+
 Register, update, and remove tools with a synchronous transform, including in Promise plugins. Load external data
 before registering or reloading. A later valid registration overrides the same effective tool name.
 
