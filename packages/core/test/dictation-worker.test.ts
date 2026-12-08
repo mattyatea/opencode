@@ -39,12 +39,16 @@ test("rejects pending requests when the worker cannot start", async () => {
 })
 
 test("builds the Python environment with uv unless a Python is configured", () => {
-  const config = DictationWorker.config({ PATH: "/nonexistent", OPENCODE_DICTATION_HOTWORDS: "OpenCode, MLX ," })
+  const config = DictationWorker.config({ PATH: "/nonexistent" })
   expect(config.executable).toBe("uv")
   expect(config.args).toContain(DictationWorker.MLX_AUDIO)
   expect(config.model).toBe(DictationWorker.DEFAULT_MODEL)
-  expect(config.hotwords).toEqual(["OpenCode", "MLX"])
-  expect(config.fastModel).toBe(DictationWorker.DEFAULT_FAST_MODEL)
+})
+
+test("uses the model named in the environment", () => {
+  expect(
+    DictationWorker.config({ OPENCODE_DICTATION_MODEL: "mlx-community/cohere-transcribe-2.0-8bit" }).model,
+  ).toBe("mlx-community/cohere-transcribe-2.0-8bit")
 })
 
 test.skipIf(process.platform === "win32")("finds uv in mise shims when the service PATH omits it", async () => {
@@ -61,10 +65,6 @@ test.skipIf(process.platform === "win32")("finds uv in mise shims when the servi
   } finally {
     await rm(home, { recursive: true, force: true })
   }
-})
-
-test("turns the fast model off when it is set empty", () => {
-  expect(DictationWorker.config({ OPENCODE_DICTATION_FAST_MODEL: "" }).fastModel).toBe("")
 })
 
 test("shares one worker between users of the same configuration", () => {
