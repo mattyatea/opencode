@@ -43,6 +43,17 @@ import { FileDiff } from "@opencode/schema/file-diff"
 import { Form } from "@opencode/schema/form"
 import { PublicSessionMessage } from "./message.js"
 
+export const SessionMcpQuery = Schema.Struct({
+  tools: Schema.Literals(["session", "all"]).pipe(Schema.optional).annotate({
+    description:
+      "session (default) lists the session model's own tools and Code Mode's execute; all also lists every Code Mode tool as its own tool.",
+  }),
+  exclude: Schema.String.pipe(Schema.optional).annotate({
+    description: "Comma-separated tool names left out of tools/list. They can still be called.",
+  }),
+}).annotate({ identifier: "SessionMcpQuery" })
+export type SessionMcpQuery = typeof SessionMcpQuery.Type
+
 const SessionActive = Schema.Struct({
   type: Schema.Literal("running"),
 }).annotate({ identifier: "SessionActive" })
@@ -609,6 +620,50 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           identifier: "session.context",
           summary: "Get session context",
           description: "Retrieve the active context messages for a session (all messages after the last compaction).",
+        }),
+      ),
+    )
+    .add(
+      // Raw: one JSON-RPC message or batch in, its response out, or 202 for notifications (MCP streamable HTTP).
+      HttpApiEndpoint.post("session.mcp", "/api/experimental/session/:sessionID/mcp", {
+        params: { sessionID: Session.ID },
+        query: SessionMcpQuery,
+        payload: Schema.Unknown,
+        success: Schema.Unknown,
+        error: [InvalidRequestError, SessionNotFoundError],
+      })
+        .middleware(sessionLocationMiddleware)
+        .annotateMerge(
+          OpenApi.annotations({
+            identifier: "experimental.session.mcp.message",
+            summary: "Session MCP server",
+            description:
+              "Experimental: OpenCode's tools for this session as an MCP server over streamable HTTP, without server-sent events. Send one JSON-RPC message or a batch; notifications get 202. Supports initialize, tools/list, tools/call, and ping. Calls run like the session model's own calls: its agent, permissions, hooks, Code Mode, and this server's MCP connections and credentials. A call that needs approval waits until it is answered in an OpenCode client.",
+          }),
+        ),
+    )
+    .add(
+      // MCP clients open a server-sent event stream with GET and end the session with DELETE; neither is needed here.
+      HttpApiEndpoint.get("session.mcp.stream", "/api/experimental/session/:sessionID/mcp", {
+        params: { sessionID: Session.ID },
+        success: HttpApiSchema.NoContent,
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "experimental.session.mcp.stream",
+          summary: "Session MCP event stream",
+          description: "Experimental: always 405 Method Not Allowed, which tells MCP clients there is no event stream.",
+        }),
+      ),
+    )
+    .add(
+      HttpApiEndpoint.delete("session.mcp.close", "/api/experimental/session/:sessionID/mcp", {
+        params: { sessionID: Session.ID },
+        success: HttpApiSchema.NoContent,
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "experimental.session.mcp.close",
+          summary: "End session MCP connection",
+          description: "Experimental: accepted and ignored. The MCP server keeps no connection state.",
         }),
       ),
     )

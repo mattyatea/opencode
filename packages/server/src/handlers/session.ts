@@ -6,7 +6,9 @@ import { SessionTitle } from "@opencode/core/session/title"
 import { SessionTransfer } from "@opencode/core/session/transfer"
 import { InstructionEntry } from "@opencode/core/session/instruction-entry"
 import { Form } from "@opencode/core/form"
-import { DateTime, Effect, Stream } from "effect"
+import { App } from "@opencode/core/app"
+import { McpServe } from "@opencode/core/mcp/serve"
+import { DateTime, Effect, Option, Stream } from "effect"
 import { HttpServerResponse } from "effect/http"
 import { HttpApiBuilder, HttpApiSchema } from "effect/http-api"
 import { SessionMediaMessageResponse } from "@opencode/protocol/groups/message"
@@ -43,6 +45,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
     const transfer = yield* SessionTransfer.Service
     const instructions = yield* InstructionEntry.Service
     const instances = yield* Instance.Service
+    const app = yield* App.Service
     const requireSession = (sessionID: Session.ID) =>
       session.get(sessionID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))
     const requireOwnedForm = Effect.fnUntraced(function* (sessionID: Form.Info["sessionID"], formID: Form.ID) {
@@ -582,6 +585,30 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
           }
         }),
       )
+      .handleRaw(
+        "session.mcp",
+        Effect.fn(function* (ctx) {
+          const message = yield* ctx.request.json.pipe(Effect.option)
+          if (Option.isNone(message))
+            return HttpServerResponse.jsonUnsafe(McpServe.error(null, McpServe.ErrorCode.ParseError, "Parse error"), {
+              status: 400,
+            })
+          const response = yield* McpServe.handle(ctx.params.sessionID, message.value, {
+            tools: ctx.query.tools,
+            exclude: ctx.query.exclude
+              ?.split(",")
+              .map((name) => name.trim())
+              .filter((name) => name !== ""),
+            version: app.version,
+          })
+          if (response === undefined) return HttpServerResponse.empty({ status: 202 })
+          return HttpServerResponse.jsonUnsafe(response)
+        }),
+      )
+      .handleRaw("session.mcp.stream", () =>
+        Effect.succeed(HttpServerResponse.empty({ status: 405, headers: { allow: "POST, DELETE" } })),
+      )
+      .handleRaw("session.mcp.close", () => Effect.succeed(HttpServerResponse.empty({ status: 204 })))
       .handle(
         "session.contextBreakdown",
         Effect.fn(function* (ctx) {

@@ -101,6 +101,12 @@ import type {
   ExperimentalSessionSkillOutput,
   ExperimentalSessionWaitInput,
   ExperimentalSessionWaitOutput,
+  ExperimentalSessionMcpMessageInput,
+  ExperimentalSessionMcpMessageOutput,
+  ExperimentalSessionMcpStreamInput,
+  ExperimentalSessionMcpStreamOutput,
+  ExperimentalSessionMcpCloseInput,
+  ExperimentalSessionMcpCloseOutput,
   ExperimentalSessionContextBreakdownInput,
   ExperimentalSessionContextBreakdownOutput,
   ExperimentalSessionInstructionsEntryListInput,
@@ -947,6 +953,31 @@ const EndpointExperimentalSessionWait = (raw: RawClient["server.session"]) => (i
     raw["session.wait"]({ params: { sessionID: input["sessionID"] } }).pipe(Effect.mapError(mapClientError)),
   )
 
+type ExperimentalSessionMcpMessageRequest = Parameters<RawClient["server.session"]["session.mcp"]>[0] & {
+  readonly responseMode?: "decoded-only"
+}
+const EndpointExperimentalSessionMcpMessage =
+  (raw: RawClient["server.session"]) => (input: ExperimentalSessionMcpMessageInput) =>
+    preserveEffect<ExperimentalSessionMcpMessageOutput>()(
+      raw["session.mcp"]({
+        params: { sessionID: input["sessionID"] },
+        query: { tools: input["tools"], exclude: input["exclude"] },
+        payload: input["payload"],
+      } as ExperimentalSessionMcpMessageRequest).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalSessionMcpStream =
+  (raw: RawClient["server.session"]) => (input: ExperimentalSessionMcpStreamInput) =>
+    preserveEffect<ExperimentalSessionMcpStreamOutput>()(
+      raw["session.mcp.stream"]({ params: { sessionID: input["sessionID"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalSessionMcpClose =
+  (raw: RawClient["server.session"]) => (input: ExperimentalSessionMcpCloseInput) =>
+    preserveEffect<ExperimentalSessionMcpCloseOutput>()(
+      raw["session.mcp.close"]({ params: { sessionID: input["sessionID"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
 const EndpointExperimentalSessionContextBreakdown =
   (raw: RawClient["server.session"]) => (input: ExperimentalSessionContextBreakdownInput) =>
     preserveEffect<ExperimentalSessionContextBreakdownOutput>()(
@@ -1043,6 +1074,11 @@ const adaptGroupExperimentalSession = (raw: RawClient["server.session"]) => ({
   export: EndpointExperimentalSessionExport(raw),
   skill: EndpointExperimentalSessionSkill(raw),
   wait: EndpointExperimentalSessionWait(raw),
+  mcp: {
+    message: EndpointExperimentalSessionMcpMessage(raw),
+    stream: EndpointExperimentalSessionMcpStream(raw),
+    close: EndpointExperimentalSessionMcpClose(raw),
+  },
   contextBreakdown: EndpointExperimentalSessionContextBreakdown(raw),
   instructions: {
     entry: {

@@ -547,6 +547,7 @@ export function fromPromise(plugin: Plugin) {
             list: adaptApiMethod(McpEndpoints["mcp.list"], host.mcp.list),
             transform: transform(host.mcp),
             reload: () => run(host.mcp.reload()),
+            serve: ({ signal, ...input }) => Effect.runPromiseWith(runtime)(host.mcp.serve(input), { signal }),
           },
           permission: {
             hook: (name, callback) =>
@@ -583,6 +584,7 @@ export function fromPromise(plugin: Plugin) {
               run(host.tool.list()).then((tools) =>
                 tools.map((tool) => ({ ...tool, execute: promiseExecutor(tool.execute) })),
               ),
+            execute: ({ signal, ...input }) => Effect.runPromiseWith(runtime)(host.tool.execute(input), { signal }),
             transform: (callback) =>
               register(
                 host.tool.transform((editor) =>

@@ -77,6 +77,7 @@ export const registerToolPlugin = <R>(
         transform: tools.transform,
         reload: tools.reload,
         list: tools.list,
+        execute: () => Effect.die("registerToolPlugin does not support tool.execute"),
         hook: hook ?? (() => Effect.die("registerToolPlugin does not support tool hooks")),
       },
     })

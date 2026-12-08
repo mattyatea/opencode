@@ -74,6 +74,7 @@ const Handlers = Runtime.handlers(Commands, {
     add: () => import("./commands/handlers/mcp/add"),
     auth: () => import("./commands/handlers/mcp/auth"),
     logout: () => import("./commands/handlers/mcp/logout"),
+    serve: () => import("./commands/handlers/mcp/serve"),
   },
   plugin: {
     list: () => import("./commands/handlers/plugin/list"),

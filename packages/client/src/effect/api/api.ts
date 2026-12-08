@@ -620,6 +620,29 @@ export type ExperimentalSessionWaitOperation<E = never> = (
   input: ExperimentalSessionWaitInput,
 ) => Effect.Effect<ExperimentalSessionWaitOutput, E>
 
+export type ExperimentalSessionMcpMessageInput = {
+  readonly sessionID: Session.ID
+  readonly tools?: "session" | "all" | undefined
+  readonly exclude?: string | undefined
+  readonly payload: unknown
+}
+export type ExperimentalSessionMcpMessageOutput = unknown
+export type ExperimentalSessionMcpMessageOperation<E = never> = (
+  input: ExperimentalSessionMcpMessageInput,
+) => Effect.Effect<ExperimentalSessionMcpMessageOutput, E>
+
+export type ExperimentalSessionMcpStreamInput = { readonly sessionID: Session.ID }
+export type ExperimentalSessionMcpStreamOutput = void
+export type ExperimentalSessionMcpStreamOperation<E = never> = (
+  input: ExperimentalSessionMcpStreamInput,
+) => Effect.Effect<ExperimentalSessionMcpStreamOutput, E>
+
+export type ExperimentalSessionMcpCloseInput = { readonly sessionID: Session.ID }
+export type ExperimentalSessionMcpCloseOutput = void
+export type ExperimentalSessionMcpCloseOperation<E = never> = (
+  input: ExperimentalSessionMcpCloseInput,
+) => Effect.Effect<ExperimentalSessionMcpCloseOutput, E>
+
 export type ExperimentalSessionContextBreakdownInput = { readonly sessionID: Session.ID }
 export type ExperimentalSessionContextBreakdownOutput = {
   readonly limit: number
@@ -1550,6 +1573,11 @@ export interface ExperimentalSessionApi<E = never> {
   readonly export: ExperimentalSessionExportOperation<E>
   readonly skill: ExperimentalSessionSkillOperation<E>
   readonly wait: ExperimentalSessionWaitOperation<E>
+  readonly mcp: {
+    readonly message: ExperimentalSessionMcpMessageOperation<E>
+    readonly stream: ExperimentalSessionMcpStreamOperation<E>
+    readonly close: ExperimentalSessionMcpCloseOperation<E>
+  }
   readonly contextBreakdown: ExperimentalSessionContextBreakdownOperation<E>
   readonly instructions: {
     readonly entry: {

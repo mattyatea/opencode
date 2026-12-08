@@ -95,6 +95,12 @@ import type {
   ExperimentalSessionSkillOutput,
   ExperimentalSessionWaitInput,
   ExperimentalSessionWaitOutput,
+  ExperimentalSessionMcpMessageInput,
+  ExperimentalSessionMcpMessageOutput,
+  ExperimentalSessionMcpStreamInput,
+  ExperimentalSessionMcpStreamOutput,
+  ExperimentalSessionMcpCloseInput,
+  ExperimentalSessionMcpCloseOutput,
   ExperimentalSessionContextBreakdownInput,
   ExperimentalSessionContextBreakdownOutput,
   ExperimentalSessionInstructionsEntryListInput,
@@ -1227,6 +1233,43 @@ export function make(options: ClientOptions) {
             },
             requestOptions,
           ),
+        mcp: {
+          message: (input: ExperimentalSessionMcpMessageInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalSessionMcpMessageOutput>(
+              {
+                method: "POST",
+                path: `/api/experimental/session/${encodeURIComponent(input.sessionID)}/mcp`,
+                query: { tools: input["tools"], exclude: input["exclude"] },
+                body: input["payload"],
+                successStatus: 200,
+                declaredStatuses: [400, 401, 404],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          stream: (input: ExperimentalSessionMcpStreamInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalSessionMcpStreamOutput>(
+              {
+                method: "GET",
+                path: `/api/experimental/session/${encodeURIComponent(input.sessionID)}/mcp`,
+                successStatus: 204,
+                declaredStatuses: [400, 401],
+                empty: true,
+              },
+              requestOptions,
+            ),
+          close: (input: ExperimentalSessionMcpCloseInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalSessionMcpCloseOutput>(
+              {
+                method: "DELETE",
+                path: `/api/experimental/session/${encodeURIComponent(input.sessionID)}/mcp`,
+                successStatus: 204,
+                declaredStatuses: [400, 401],
+                empty: true,
+              },
+              requestOptions,
+            ),
+        },
         contextBreakdown: (input: ExperimentalSessionContextBreakdownInput, requestOptions?: RequestOptions) =>
           request<{ readonly data: ExperimentalSessionContextBreakdownOutput }>(
             {

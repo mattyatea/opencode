@@ -125,6 +125,7 @@ export function host(overrides: Overrides = {}): Plugin.Context {
       list: () => Effect.die("unused mcp.list"),
       transform: () => Effect.die("unused mcp.transform"),
       reload: () => Effect.die("unused mcp.reload"),
+      serve: () => Effect.die("unused mcp.serve"),
     },
     permission: overrides.permission ?? {
       hook: () => Effect.die("unused permission.hook"),
@@ -159,6 +160,7 @@ export function host(overrides: Overrides = {}): Plugin.Context {
       transform: () => Effect.die("unused tool.transform"),
       reload: () => Effect.die("unused tool.reload"),
       list: () => Effect.die("unused tool.list"),
+      execute: () => Effect.die("unused tool.execute"),
       hook: () => Effect.die("unused tool.hook"),
     },
     vcs: overrides.vcs ?? {

@@ -100,6 +100,11 @@ export interface Breakdown {
 export interface Interface {
   /** Selects the Session, agent, instructions, and tools used by subsequent work. */
   readonly select: (sessionID: SessionSchema.ID) => Effect.Effect<Selection, AgentNotFoundError>
+  /**
+   * Selects only the Session, agent, and tool snapshot `select` would, skipping instruction loading. For callers that
+   * run the Session's tools outside a model step, such as `opencode mcp serve`.
+   */
+  readonly tools: (sessionID: SessionSchema.ID) => Effect.Effect<Omit<Selection, "instructions">, AgentNotFoundError>
   /** Resolves the model and active history for that selection. */
   readonly load: (selection: Selection) => Effect.Effect<Loaded, SessionRunnerModel.Error>
   /** Sizes the request `load` would send, split into the parts that spend the context window. */
@@ -199,12 +204,16 @@ const layer = Layer.effect(
       return { agent, primary, selected }
     })
 
-    const select = Effect.fn("SessionContext.select")(function* (sessionID: SessionSchema.ID) {
+    const current = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
       const session = yield* store.get(sessionID)
       if (!session) return yield* Effect.die(new Error(`Session not found: ${sessionID}`))
       if (session.location.directory !== location.directory || session.location.workspaceID !== location.workspaceID)
         return yield* Effect.interrupt
+      return session
+    })
 
+    // The agent, policy, and tool snapshot a model request in the Session gets, without its instructions.
+    const selectTools = Effect.fnUntraced(function* (session: SessionSchema.Info) {
       yield* mcpTools.flush
       const agent = yield* agents.select(session.agent)
       if (!agent.info) return yield* new AgentNotFoundError({ sessionID: session.id, agent: session.agent ?? agent.id })
@@ -235,6 +244,12 @@ const layer = Layer.effect(
         // An agent that can't run `execute` (such as explore) keeps every tool direct, so give it the flag-off policy.
         tools: modelTools({ model: policyModel, websearch: hasWebSearch, fullCodeMode: mode.full }),
       })
+      return { agent: { ...agent, info: agent.info }, policy, codeModeAgents, tools }
+    })
+
+    const select = Effect.fn("SessionContext.select")(function* (sessionID: SessionSchema.ID) {
+      const session = yield* current(sessionID)
+      const { agent, policy, codeModeAgents, tools } = yield* selectTools(session)
       const cwd = yield* sessionCwd.current(session.id)
       const loaded = yield* Effect.all(
         {
@@ -251,7 +266,7 @@ const layer = Layer.effect(
       )
       return {
         session,
-        agent: { ...agent, info: agent.info },
+        agent,
         // Ordered from most to least shared across sessions so the baseline stays a reusable
         // prompt-cache prefix: user-level catalog and guidance, then project instructions, then
         // the date and environment, which vary by day and directory.
@@ -296,6 +311,11 @@ const layer = Layer.effect(
 
     return Service.of({
       select,
+      tools: Effect.fn("SessionContext.tools")(function* (sessionID: SessionSchema.ID) {
+        const session = yield* current(sessionID)
+        const { agent, tools } = yield* selectTools(session)
+        return { session, agent, tools }
+      }),
       load,
       breakdown: Effect.fn("SessionContext.breakdown")(function* (sessionID) {
         const selection = yield* select(sessionID)

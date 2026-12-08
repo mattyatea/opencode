@@ -1061,6 +1061,18 @@ Each model request captures a tool snapshot. Reload and disposal affect future s
 executors already captured by an existing request. Executors that close over mutable plugin data still observe
 that data; capture a value inside the transform when it must remain tied to that definition.
 
+`ctx.tool.execute` runs a tool for a session outside a model step, the way a call from the session's model runs:
+with the session's agent and permissions, hooks, Code Mode, and the server's MCP connections. It fails with
+`Tool.Error` when the tool fails, is not available to the session, or the user declines its permission request.
+`ctx.mcp.serve` answers MCP JSON-RPC messages as OpenCode's own MCP server for a session (see
+[Serve OpenCode as an MCP server](/mcp-servers#serve-opencode-as-an-mcp-server)). Neither may run while the plugin
+activates.
+
+```ts
+const result = yield* ctx.tool.execute({ sessionID, name: "read", input: { path: "README.md" } })
+const listed = yield* ctx.mcp.serve({ sessionID, message: { jsonrpc: "2.0", id: 1, method: "tools/list" } })
+```
+
 Schemas: [`Tool.Content`](/api#schema-Tool.Content), [`Tool.TextContent`](/api#schema-Tool.TextContent),
 [`Tool.FileContent`](/api#schema-Tool.FileContent).
 

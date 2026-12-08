@@ -565,3 +565,33 @@ Disconnecting a server in `/mcps` does not change configuration. Edit configurat
   },
 }
 ```
+
+## Serve OpenCode as an MCP server
+
+OpenCode can also be an MCP server for another MCP client, such as an editor or another agent CLI. It offers OpenCode's own tools and the tools of the MCP servers configured here as one server. The tools run inside OpenCode, for one OpenCode session, the way that session's model calls them: with its agent and permissions, plugin hooks, Code Mode, and OpenCode's own connections to its MCP servers. Their credentials, including OAuth tokens, stay in OpenCode.
+
+Over stdio, `opencode mcp serve` connects to the background server and serves one session. Without `--session`, it creates a session in the current directory:
+
+```jsonc
+{
+  "mcpServers": {
+    "opencode": {
+      "command": "opencode",
+      "args": ["mcp", "serve", "--session", "ses_123"],
+    },
+  },
+}
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--session`, `-s` | The session whose agent, permissions, and approvals the tools run with. |
+| `--agent` | The agent of the session created when `--session` is omitted. |
+| `--tools` | `session` (default) lists the session model's own tools and Code Mode's `execute`, which reaches the rest. `all` lists every tool flat. |
+| `--exclude` | Comma-separated tool names to leave out of the list, such as tools the client already has. They can still be called. |
+
+The same server is at `POST /api/experimental/session/:sessionID/mcp` on the OpenCode server, as streamable HTTP without server-sent events. It takes the server's usual authentication and the `tools` and `exclude` query parameters. Plugins reach it in-process through `ctx.mcp.serve`, and run a single tool with `ctx.tool.execute`.
+
+With the default `session` list, the server's instructions carry the Code Mode catalog, and the configured MCP servers' tools are reached through `execute` the same way the session's model reaches them. A tool can also be called by its name, such as `sentry_search_issues`, without being listed.
+
+A call that needs approval shows its permission request on the session in every OpenCode client and waits until it is answered. When no OpenCode client is open, the call waits until one answers it, or until the MCP client drops the connection: over HTTP closing the request stops the call, while `notifications/cancelled` is not acted on. Set the session's permissions or the agent's rules to allow what an unattended client should run. A declined request returns a tool error to the client.

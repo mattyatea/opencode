@@ -296,6 +296,31 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
           globalFlags: ServerFlags,
           params: { name: Argument.String("name").pipe(Argument.withDescription("Name of the MCP server")) },
         }),
+        Spec.make("serve", {
+          description: "Serve OpenCode's tools, and the tools of its MCP servers, to an MCP client over stdio",
+          globalFlags: ServerFlags,
+          params: {
+            session: Flag.String("session").pipe(
+              Flag.withAlias("s"),
+              Flag.withDescription("Session whose agent, permissions and approvals the tools run with"),
+              Flag.optional,
+            ),
+            agent: Flag.String("agent").pipe(
+              Flag.withDescription("Agent of the session created when --session is omitted"),
+              Flag.optional,
+            ),
+            tools: Flag.Literals("tools", ["session", "all"]).pipe(
+              Flag.withDescription(
+                "session lists the session model's own tools and Code Mode's execute; all lists every tool",
+              ),
+              Flag.withDefault("session" as const),
+            ),
+            exclude: Flag.String("exclude").pipe(
+              Flag.withDescription("Comma-separated tool names to leave out of the tool list"),
+              Flag.optional,
+            ),
+          },
+        }),
       ],
     }),
     Spec.make("plugin", {

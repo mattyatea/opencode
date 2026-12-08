@@ -4401,6 +4401,23 @@ export type ExperimentalSessionWaitInput = { readonly sessionID: string }
 
 export type ExperimentalSessionWaitOutput = void
 
+export type ExperimentalSessionMcpMessageInput = {
+  readonly sessionID: string
+  readonly tools?: "session" | "all" | undefined
+  readonly exclude?: string | undefined
+  readonly payload: unknown
+}
+
+export type ExperimentalSessionMcpMessageOutput = any
+
+export type ExperimentalSessionMcpStreamInput = { readonly sessionID: string }
+
+export type ExperimentalSessionMcpStreamOutput = void
+
+export type ExperimentalSessionMcpCloseInput = { readonly sessionID: string }
+
+export type ExperimentalSessionMcpCloseOutput = void
+
 export type ExperimentalSessionContextBreakdownInput = { readonly sessionID: string }
 
 export type ExperimentalSessionContextBreakdownOutput = { data: SessionContextBreakdown }["data"]

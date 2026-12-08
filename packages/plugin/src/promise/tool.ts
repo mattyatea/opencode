@@ -6,6 +6,7 @@ import type { Agent } from "@opencode/schema/agent"
 import type { Session } from "@opencode/schema/session"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import type { Types } from "effect"
+import type { ToolExecuteInput } from "../effect/tool.js"
 import type { Hooks, Transform } from "./registration.js"
 
 export interface ToolContext extends Omit<Tool.Context, "progress" | "cancel"> {
@@ -80,10 +81,18 @@ export interface ToolHooks {
   )
 }
 
+export type { ToolExecuteInput } from "../effect/tool.js"
+
 export interface ToolDomain {
   readonly transform: Transform<ToolEditor>
   readonly reload: () => Promise<void>
   /** Currently registered tools, after every transform, keyed by effective name. */
   readonly list: () => Promise<readonly (Info & { readonly id: string })[]>
+  /**
+   * Runs a tool for a Session outside a model step, the way a call from the Session's model runs (see the Effect
+   * SDK's `tool.execute`). Rejects with `Tool.Error` when the tool fails, is not available to the Session, or the
+   * user declines it. Aborting `signal` interrupts the call.
+   */
+  readonly execute: (input: ToolExecuteInput & { readonly signal?: AbortSignal }) => Promise<Tool.Result>
   readonly hook: Hooks<ToolHooks>
 }
