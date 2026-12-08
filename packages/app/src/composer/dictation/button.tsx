@@ -7,12 +7,13 @@ import { useSettings } from "@/settings/model"
 import { errorMessage } from "@/shell/layout/helpers"
 import { showToast } from "@/shell/notifications/toast"
 import { createTextRange } from "@/composer/editor/dom"
-import { encodeChunks, level, RATE, toPcm16, withTranscript } from "./pcm"
+import { encodeChunks, level, RATE, toPcm16 } from "./pcm"
+import { DictationWriter } from "./transcript"
 import "./dictation.css"
 
 /**
- * How often a new partial transcript is requested. A tick while a pass runs is skipped, so a slow pass, such as one that
- * rewrites a phrase with a registered term (about 0.3–0.7 s), delays only the next tick. Passes take about 30 ms.
+ * How often a new partial transcript is requested. A tick while a pass runs is skipped, so a slow pass delays only the
+ * next tick rather than queueing behind it.
  */
 const PARTIAL_MS = 150
 
@@ -106,21 +107,26 @@ export function ComposerDictation(props: { controller: ComposerEditorModel }) {
     const progress = { busy: false, ended: false }
     // Writes only into the draft dictation started in; another session's draft is left alone.
     const current = () => controller.draft() === draft
+    // Keeps text the user types or deletes while dictating instead of replacing it with the next partial pass.
+    const writer = new DictationWriter(base)
 
-    const write = (text: string) => {
-      if (current()) controller.setText(withTranscript(base, text))
+    const write = (result: { text: string; committed: string }) => {
+      if (!current()) return undefined
+
+      const written = writer.update(controller.value(), result)
+      controller.setText(written.text)
+
+      return written
     }
 
     // A partial transcript lands with its unsettled end muted. The editor renders it synchronously, so the range is
     // set in a microtask rather than a frame, which a hidden or occluded window may never run.
     const writePartial = (result: { text: string; committed: string }) => {
-      write(result.text)
+      const written = write(result)
 
-      if (!current()) return
+      if (!written || !current()) return
 
-      const end = withTranscript(base, result.text).length
-      const start = end - (result.text.length - result.committed.length)
-      queueMicrotask(() => markPending(controller.editorElement(), start, end))
+      queueMicrotask(() => markPending(controller.editorElement(), written.pendingStart, written.pendingEnd))
     }
 
     const take = () => encodeChunks(chunks.splice(0))
@@ -190,30 +196,36 @@ export function ComposerDictation(props: { controller: ComposerEditorModel }) {
       // Let a running partial pass land first, so the final pass gets the remaining audio in order.
       while (progress.busy) await new Promise((resolve) => setTimeout(resolve, 20))
 
-      const transcript = await api()
+      const final = await api()
         .transcribe({ session: id, audio: take(), final: true, language: spoken })
-        .then((result) => result.text)
         .catch((error: unknown) => {
           fail(error)
 
           return undefined
         })
 
-      if (transcript === undefined) return reset()
-      // The transcript as spoken lands first; cleanup replaces it only if nobody edited it meanwhile.
-      write(transcript)
-      const original = withTranscript(base, transcript)
+      if (final === undefined) return reset()
 
-      if (cleanup && transcript.trim()) {
+      // The transcript as spoken lands first; cleanup replaces it only if nobody edited it meanwhile.
+      const written = write(final)
+
+      if (!written) return reset()
+
+      // Cleanup rewrites the whole transcript, so it must not run once the user has changed any of it.
+      if (cleanup && final.text.trim() && !writer.edited) {
         setPhase("cleaning")
         await api()
           .cleanup({
-            text: transcript,
+            text: final.text,
             model: cleanupModel(),
             instructions: settings.dictation.instructions().trim() || undefined,
           })
           .then((result) => {
-            if (controller.value() === original) write(result.text)
+            if (controller.value() !== written.text) return
+
+            const cleaned = writer.update(controller.value(), { text: result.text, committed: result.text })
+
+            if (current()) controller.setText(cleaned.text)
           })
           .catch((error: unknown) =>
             showToast({
