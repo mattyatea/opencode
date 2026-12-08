@@ -681,6 +681,9 @@ export function ActiveSessionComposerRegion(props: {
                           get providerID() {
                             return props.model.composer.model.selection.key()?.providerID
                           },
+                          get modelID() {
+                            return props.model.composer.model.selection.key()?.modelID
+                          },
                         }}
                       />
                     }

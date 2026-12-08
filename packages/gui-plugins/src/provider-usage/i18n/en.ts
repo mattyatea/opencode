@@ -13,4 +13,9 @@ export default {
   resetsAt: "Resets {{time}}",
   reset: "Reset",
   checkedAt: "Updated {{time}}",
+  "pace.over": "Runs out ~{{time}} · {{ratio}}× pace",
+  "pace.used": "~{{percent}}% at reset · {{ratio}}× pace",
+  "pace.remaining": "~{{percent}}% left at reset · {{ratio}}× pace",
+  "pace.hint":
+    "Projected from the average rate so far in this window. 1.0× uses exactly the whole limit by the reset; the tick marks where an even pace would be now.",
 }

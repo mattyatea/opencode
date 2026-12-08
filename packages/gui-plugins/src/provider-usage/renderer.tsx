@@ -2,10 +2,11 @@ import { HoverCard } from "@kobalte/core/hover-card"
 import { createKeyed, Style, type Plugin } from "@opencode/plugin/gui"
 import { BuiltinSlot } from "@opencode/plugin/gui/builtin"
 import { ProviderUsage } from "@opencode/schema/provider-usage"
-import { For, onCleanup, Show } from "solid-js"
+import { createSignal, For, onCleanup, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import css from "./provider-usage.css?inline"
 import type ProviderUsageDefinition from "./index"
+import { paceOf, type Pace } from "./pace"
 
 type Mode = "used" | "remaining"
 
@@ -16,7 +17,10 @@ const REFRESH_EVERY = 300_000
 // A failed fetch, as when the window starts before its server answers, retries after 5 s, doubling up to the refresh.
 const RETRY_FIRST = 5_000
 
-/** The usage entry (`ProviderUsage.Provider.id`) behind a model provider; undefined for providers without one. */
+/**
+ * The usage entry (`ProviderUsage.Provider.id`) behind a model provider; undefined for providers without one. With
+ * several Antigravity accounts each is its own entry, `antigravity:<account>`.
+ */
 function usageFor(providerID: string) {
   switch (providerID) {
     case "claude-agent":
@@ -28,6 +32,8 @@ function usageFor(providerID: string) {
       return "openai"
     case "xai":
       return "xai"
+    case "antigravity-acp":
+      return "antigravity"
     default:
       return undefined
   }
@@ -64,6 +70,12 @@ const setup: Plugin.Setup<typeof ProviderUsageDefinition> = (ctx) => {
 
   onCleanup(() => clearTimeout(retryTimer))
 
+  // The pace moves with the clock, not only with new usage.
+  const [now, setNow] = createSignal(Date.now())
+  const clockTimer = setInterval(() => setNow(Date.now()), 60_000)
+
+  onCleanup(() => clearInterval(clockTimer))
+
   const load = (fresh: boolean) => {
     const ref = server()
 
@@ -77,6 +89,7 @@ const setup: Plugin.Setup<typeof ProviderUsageDefinition> = (ctx) => {
         (snapshot) => {
           if (ctx.signal.aborted) return
           retryDelay = RETRY_FIRST
+          setNow(Date.now())
           setState({ snapshot, failed: false, loading: false })
         },
         () => {
@@ -107,35 +120,90 @@ const setup: Plugin.Setup<typeof ProviderUsageDefinition> = (ctx) => {
       draft.mode = draft.mode === "used" ? "remaining" : "used"
     })
 
-  // The usage of the subscription behind the composer's selected model; none for providers without one.
+  // The usage of the subscription behind the composer's selected model, one entry per account; none for providers
+  // without one.
   const routed = (providerID: string | undefined) => {
     const id = providerID === undefined ? undefined : usageFor(providerID)
 
     if (!id) return undefined
 
-    return state.snapshot?.providers.find((provider) => provider.id === id && provider.state !== "signed-out")
+    const providers = state.snapshot?.providers.filter(
+      (provider) => (provider.id === id || provider.id.startsWith(`${id}:`)) && provider.state !== "signed-out",
+    )
+
+    return providers && providers.length > 0 ? providers : undefined
   }
 
-  const topMeter = (provider: ProviderUsage.Provider) =>
-    provider.meters.toSorted((a, b) => b.usedPercent - a.usedPercent)[0]
+  // The limit the ring shows: the most-used one of the selected model's provider. Antigravity counts only the quota
+  // pool the model draws from (Gemini, or Claude and GPT) and, as the ACP plugin moves to the next account when one
+  // runs out, the first account in the accounts file that still has room in that pool.
+  const ringMeter = (providers: readonly ProviderUsage.Provider[], modelID: string | undefined) => {
+    const top = (meters: readonly ProviderUsage.Meter[]) => meters.toSorted((a, b) => b.usedPercent - a.usedPercent)[0]
+
+    if (!providers[0]?.id.startsWith("antigravity")) return top(providers.flatMap((provider) => provider.meters))
+
+    const pool = /^(claude|gpt)/i.test(modelID ?? "") ? "3p-" : "gemini-"
+
+    const binding = providers.flatMap((provider) => {
+      const meter = top(provider.meters.filter((item) => item.id.startsWith(pool)))
+
+      return meter ? [meter] : []
+    })
+
+    return binding.find((meter) => meter.usedPercent < 100) ?? top(binding)
+  }
 
   const Meters = (props: { provider: ProviderUsage.Provider }) => (
     <For each={props.provider.meters}>
-      {(meter) => (
-        <div class="row" data-tone={tone(meter.usedPercent, mode())}>
-          <div class="line">
-            <span>{meter.label}</span>
-            <span class="meta">
-              <Show when={meter.resetsAt}>{(at) => <span>{resetText(at())}</span>}</Show>
-              <span class="value">{percentText(meter.usedPercent, mode())}</span>
-            </span>
+      {(meter) => {
+        const pace = () => paceOf(meter, now())
+
+        return (
+          <div class="row" data-tone={tone(meter.usedPercent, mode())}>
+            <div class="line">
+              <span>{meter.label}</span>
+              <span class="meta">
+                <Show when={meter.resetsAt}>{(at) => <span>{resetText(at())}</span>}</Show>
+                <span class="value">{percentText(meter.usedPercent, mode())}</span>
+              </span>
+            </div>
+            <div class="bar">
+              <div class="fill" style={{ width: `${shown(meter.usedPercent, mode())}%` }} />
+              <Show when={pace()}>
+                {(value) => (
+                  // Where the bar would be now if the limit were used evenly across its window.
+                  <div class="expected" style={{ left: `${shown(value().expected, mode())}%` }} />
+                )}
+              </Show>
+            </div>
+            <Show when={pace()}>
+              {(value) => (
+                <div class="pace" data-pace={value().kind} title={ctx.t("pace.hint")}>
+                  {paceText(value())}
+                </div>
+              )}
+            </Show>
           </div>
-          <div class="bar">
-            <div class="fill" style={{ width: `${shown(meter.usedPercent, mode())}%` }} />
-          </div>
-        </div>
-      )}
+        )
+      }}
     </For>
+  )
+
+  const Section = (props: { provider: ProviderUsage.Provider; title?: string }) => (
+    <section>
+      <div class="head">
+        <span>
+          <strong>{props.title ?? props.provider.name}</strong>
+          <Show when={props.provider.state === "ready" && props.provider.detail}>
+            {(plan) => <span> · {capitalize(plan())}</span>}
+          </Show>
+        </span>
+        <Show when={props.provider.state === "unavailable"}>
+          <span class="muted">{props.provider.detail ?? ctx.t("unavailable")}</span>
+        </Show>
+      </div>
+      <Meters provider={props.provider} />
+    </section>
   )
 
   ctx.add(Style, css)
@@ -144,7 +212,7 @@ const setup: Plugin.Setup<typeof ProviderUsageDefinition> = (ctx) => {
     order: 10,
     render: (input) => (
       <Show when={routed(input.providerID)}>
-        {(provider) => (
+        {(providers) => (
           // The card opens on hover or focus, like a tooltip, and stays open while the pointer is over it.
           <HoverCard
             placement="top-end"
@@ -163,9 +231,15 @@ const setup: Plugin.Setup<typeof ProviderUsageDefinition> = (ctx) => {
               aria-label={ctx.t("title")}
               onMouseDown={(event: MouseEvent) => event.preventDefault()}
             >
-              <Show when={topMeter(provider())}>
+              <Show when={ringMeter(providers(), input.modelID)}>
                 {(meter) => (
-                  <span data-slot="provider-usage-ring" data-tone={tone(meter().usedPercent, mode())}>
+                  <span
+                    data-slot="provider-usage-ring"
+                    data-tone={
+                      tone(meter().usedPercent, mode()) ??
+                      (paceOf(meter(), now())?.kind === "over" ? "warn" : undefined)
+                    }
+                  >
                     <svg viewBox="0 0 20 20" aria-hidden="true">
                       <circle class="track" cx="10" cy="10" r="8" stroke-width="3" />
                       <circle
@@ -184,47 +258,22 @@ const setup: Plugin.Setup<typeof ProviderUsageDefinition> = (ctx) => {
             </HoverCard.Trigger>
             <HoverCard.Portal>
               <HoverCard.Content data-slot="provider-usage-panel" aria-label={ctx.t("title")}>
-                <section>
-                  <div class="head">
-                    <span>
-                      <strong>{ctx.t("title")}</strong>
-                      <Show when={provider().state === "ready" && provider().detail}>
-                        {(plan) => <span> · {capitalize(plan())}</span>}
-                      </Show>
-                    </span>
-                    <Show when={provider().state === "unavailable"}>
-                      <span class="muted">{provider().detail ?? ctx.t("unavailable")}</span>
-                    </Show>
-                  </div>
-                  <Meters provider={provider()} />
-                </section>
+                <For each={providers()}>
+                  {(provider) => (
+                    <Section provider={provider} title={providers().length > 1 ? provider.name : ctx.t("title")} />
+                  )}
+                </For>
                 <Show
                   when={state.snapshot?.providers.filter(
-                    (other) => other.id !== provider().id && other.state !== "signed-out",
+                    (other) =>
+                      !providers().some((provider) => provider.id === other.id) && other.state !== "signed-out",
                   )}
                 >
                   {(others) => (
                     <Show when={others().length > 0}>
                       <details class="other-providers">
                         <summary>{ctx.t("otherProviders")}</summary>
-                        <For each={others()}>
-                          {(other) => (
-                            <section>
-                              <div class="head">
-                                <span>
-                                  <strong>{other.name}</strong>
-                                  <Show when={other.state === "ready" && other.detail}>
-                                    {(plan) => <span> · {capitalize(plan())}</span>}
-                                  </Show>
-                                </span>
-                                <Show when={other.state === "unavailable"}>
-                                  <span class="muted">{other.detail ?? ctx.t("unavailable")}</span>
-                                </Show>
-                              </div>
-                              <Meters provider={other} />
-                            </section>
-                          )}
-                        </For>
+                        <For each={others()}>{(other) => <Section provider={other} />}</For>
                       </details>
                     </Show>
                   )}
@@ -251,6 +300,17 @@ const setup: Plugin.Setup<typeof ProviderUsageDefinition> = (ctx) => {
       </Show>
     ),
   })
+
+  function paceText(pace: Pace) {
+    const ratio = pace.ratio.toFixed(1)
+
+    if (pace.kind === "over" && pace.exhaustsAt !== undefined)
+      return ctx.t("pace.over", { time: when(pace.exhaustsAt), ratio })
+
+    const percent = Math.round(mode() === "used" ? pace.projected : 100 - pace.projected)
+
+    return ctx.t(mode() === "used" ? "pace.used" : "pace.remaining", { percent: String(percent), ratio })
+  }
 
   function resetText(at: number) {
     if (at <= Date.now()) return ctx.t("reset")

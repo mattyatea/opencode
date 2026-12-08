@@ -126,6 +126,9 @@ export function NewSessionView(props: {
                           get providerID() {
                             return props.composer.model.selection.key()?.providerID
                           },
+                          get modelID() {
+                            return props.composer.model.selection.key()?.modelID
+                          },
                         }}
                       />
                     }

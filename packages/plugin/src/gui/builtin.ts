@@ -152,6 +152,8 @@ export interface BuiltinSlotMap extends SlotMap {
   readonly "composer.controls": {
     /** The provider of the composer's selected model; undefined while none is selected. A reactive getter. */
     readonly providerID: string | undefined
+    /** The composer's selected model; undefined while none is selected. A reactive getter. */
+    readonly modelID?: string | undefined
   }
   /** Items after Copy branch name in the branch submenu. Only rendered for a named branch with an owning screen. */
   readonly "session.location.branch.menu": SlotMap["session.location.menu"]

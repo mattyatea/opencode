@@ -126,6 +126,7 @@
   }
 
   .bar {
+    position: relative;
     height: 4px;
     overflow: hidden;
     border-radius: 99px;
@@ -137,6 +138,31 @@
     border-radius: inherit;
     background: var(--provider-usage-tone, var(--v2-state-fg-info, #3b82f6));
     transition: width 200ms ease-out;
+  }
+
+  .expected {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    margin-left: -1px;
+    background: var(--v2-text-text-base);
+    opacity: 0.45;
+  }
+
+  .pace {
+    margin-top: -2px;
+    color: var(--v2-text-text-faint);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .pace[data-pace="tight"] {
+    color: var(--v2-state-fg-warning, #c47b12);
+  }
+
+  .pace[data-pace="over"] {
+    color: var(--v2-state-fg-danger, #c44536);
   }
 
   .muted {
