@@ -38,17 +38,3 @@ export function level(samples: Float32Array) {
 
   return Math.sqrt(sum / samples.length)
 }
-
-/**
- * The prompt with the dictation so far: the text the prompt held when dictation started, then the transcript. A
- * space separates them only when the prompt ends in Latin text and the transcript starts with Latin text, since
- * Japanese runs together.
- */
-export function withTranscript(base: string, transcript: string) {
-  if (!transcript) return base
-
-  if (!base || /\s$/.test(base)) return base + transcript
-  const latin = /[\x21-\x7e]$/.test(base) && /^[\x21-\x7e]/.test(transcript)
-
-  return latin ? `${base} ${transcript}` : base + transcript
-}
