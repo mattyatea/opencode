@@ -6,27 +6,20 @@ import { which } from "../util/which.js"
 import source from "./worker.py" with { type: "text" }
 
 /**
- * The model for languages the fast model lacks and for phrases with a registered term, unless
- * `OPENCODE_DICTATION_MODEL` names another. It follows hotwords.
+ * Cohere Transcribe 2 Nano writes 14 languages, including Japanese and English, without a second model to hold in
+ * memory. The 8-bit weights peak under 1 GB on an M3 Pro and transcribe a 10 s clip in about 0.1 s. Set
+ * `OPENCODE_DICTATION_MODEL` to `mlx-community/cohere-transcribe-2.0-8bit` for the larger 2B model, which is more
+ * accurate but peaks around 2.6 GB and is three times slower.
  */
-export const DEFAULT_MODEL = "mlx-community/Qwen3-ASR-0.6B-8bit"
-/**
- * Writes the languages it knows unless `OPENCODE_DICTATION_FAST_MODEL` names another or is empty. Measured on an M3 Pro
- * against the main model, about 8 times faster with half the errors on read Japanese, but it spells English terms out
- * in kana and takes no hotwords.
- */
-export const DEFAULT_FAST_MODEL = "ibm-granite/granite-speech-5.0-470m-turboctc"
-/** The mlx-audio release the worker is tested with. */
-export const MLX_AUDIO = "mlx-audio==0.6.5"
+export const DEFAULT_MODEL = "mlx-community/cohere-transcribe-2.0-nano-8bit"
+/** The mlx-audio release the worker is tested with. Cohere Transcribe 2 support arrived in 0.6.10. */
+export const MLX_AUDIO = "mlx-audio==0.6.10"
 
 /** How to start the Python worker and what it transcribes with. */
 export interface Config {
   readonly executable: string
   readonly args: readonly string[]
   readonly model: string
-  /** Empty when the main model writes everything. */
-  readonly fastModel: string
-  readonly hotwords: readonly string[]
 }
 
 /** A request the worker failed, or the worker exiting, with the end of its log. */
@@ -56,12 +49,6 @@ export function config(env: Record<string, string | undefined> = process.env): C
       ? ["-c", source]
       : ["run", "--no-project", "--python", "3.12", "--with", MLX_AUDIO, "python", "-c", source],
     model: env.OPENCODE_DICTATION_MODEL || DEFAULT_MODEL,
-    fastModel: env.OPENCODE_DICTATION_FAST_MODEL ?? DEFAULT_FAST_MODEL,
-    // No default: a hotword pulls similar-sounding speech toward itself ("useEffect" came back as "OpenCode").
-    hotwords: (env.OPENCODE_DICTATION_HOTWORDS ?? "")
-      .split(",")
-      .map((word) => word.trim())
-      .filter(Boolean),
   }
 }
 
@@ -101,8 +88,6 @@ export function createWorker(input: Config) {
         ...process.env,
         PYTHONUNBUFFERED: "1",
         OPENCODE_DICTATION_MODEL: input.model,
-        OPENCODE_DICTATION_FAST_MODEL: input.fastModel,
-        OPENCODE_DICTATION_HOTWORDS: input.hotwords.join("\n"),
       },
       stdio: ["pipe", "pipe", "pipe"],
     })
