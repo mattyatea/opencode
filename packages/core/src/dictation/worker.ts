@@ -1,3 +1,5 @@
+/// <reference path="../python.d.ts" />
+
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { createInterface } from "node:readline"
 import path from "node:path"

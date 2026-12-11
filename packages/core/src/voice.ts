@@ -10,7 +10,8 @@ import {
   type RealtimeTransportType,
 } from "@opencode/ai/experimental"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
-import { Cause, Context, Duration, Effect, Layer, Redacted, Schedule, Schema } from "effect"
+import { Cause, Context, Duration, Effect, Layer, Schedule, Schema } from "effect"
+import { HttpClient } from "effect/http"
 import { Socket } from "effect/socket"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { Config } from "./config.js"
