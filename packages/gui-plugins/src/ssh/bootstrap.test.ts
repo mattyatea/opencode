@@ -22,3 +22,9 @@ test("rejects unsafe versions and platforms in remote installation paths", () =>
   expect(() => RemoteCli.installScript({ version: '2.0.0"; whoami', source: { type: "installer" } })).toThrow()
   expect(() => RemoteCli.archiveUrl("linux-x64;whoami", "2.0.0")).toThrow()
 })
+
+test("selects the matching GitHub release asset for the SSH host", () => {
+  expect(RemoteCli.archiveUrl("linux-x64-baseline-musl", "2.4.4-fork.12", "mattyatea/opencode")).toBe(
+    "https://github.com/mattyatea/opencode/releases/download/v2.4.4-fork.12/cli-linux-x64-baseline-musl.tar.gz",
+  )
+})

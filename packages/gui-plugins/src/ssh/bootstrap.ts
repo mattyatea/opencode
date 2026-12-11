@@ -16,10 +16,13 @@ for file in "\${XDG_STATE_HOME:-$HOME/.local/state}"/opencode/service*.json; do
 done
 `
 
-export const discoverScript = `set -eu
+function discoverScript(destination: string) {
+  return `set -eu
 ${RemoteCli.discoverScript({ fromPath: true, cache: { directory: ".opencode/desktop-ssh", prefix: "0.0.0-beta-" } })}
+if [ -x "${destination}" ]; then cli="${destination}"; fi
 if [ -z "$cli" ]; then exit 0; fi
 ${registrationScript}`
+}
 
 export function startScript(version: string, replace = false) {
   return `set -eu
@@ -87,7 +90,8 @@ export const bootstrap = Effect.fn("Ssh.bootstrap")(function* (input: {
       stdin: script,
     })
 
-  const registered = parseRegistration(yield* run(discoverScript))
+  const destination = yield* Effect.try({ try: () => binaryPath(input.version), catch: SshFailure.from })
+  const registered = parseRegistration(yield* run(discoverScript(destination)))
 
   if (registered && (input.development || registered.version === input.version))
     return yield* Effect.try({
@@ -96,16 +100,18 @@ export const bootstrap = Effect.fn("Ssh.bootstrap")(function* (input: {
     })
 
   if (registered && !input.replace) return yield* Effect.fail(new SshFailure("version", registered.version))
-  const destination = yield* Effect.try({ try: () => binaryPath(input.version), catch: SshFailure.from })
   const existing = yield* run(RemoteCli.versionScript(`"${destination}"`))
   const staged = RemoteCli.parseVersion(existing) === input.version
+  const releaseRepository = import.meta.env.OPENCODE_SSH_RELEASE_REPOSITORY
 
   // Source worktree versions are unpublished. Use the installer's beta channel
   // while retaining support for explicitly staged, matching development builds.
   const version =
-    input.development && !staged ? yield* RemoteCli.latestBeta().pipe(Effect.mapError(SshFailure.from)) : input.version
+    input.development && !staged && !releaseRepository
+      ? yield* RemoteCli.latestBeta().pipe(Effect.mapError(SshFailure.from))
+      : input.version
 
-  const setup = { version, directory: `.opencode/desktop-ssh/${version}` }
+  const setup = { version, directory: `.opencode/desktop-ssh/${version}`, releaseArchive: Boolean(releaseRepository) }
 
   if (!staged) {
     const output = yield* run(RemoteCli.probeScript).pipe(Effect.mapError(() => new SshFailure("platform")))
@@ -115,7 +121,11 @@ export const bootstrap = Effect.fn("Ssh.bootstrap")(function* (input: {
       .findLast((line) => line.startsWith("OPENCODE_REMOTE_TARGET="))
       ?.split("=")[1]
 
-    const url = yield* Effect.try({ try: () => RemoteCli.archiveUrl(target ?? "", version), catch: SshFailure.from })
+    const url = yield* Effect.try({
+      try: () => RemoteCli.archiveUrl(target ?? "", version, releaseRepository),
+      catch: SshFailure.from,
+    })
+
     yield* run(RemoteCli.installScript({ ...setup, source: { type: "download", url } })).pipe(
       Effect.catch(
         Effect.fnUntraced(function* (error) {

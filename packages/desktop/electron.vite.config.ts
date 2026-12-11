@@ -45,6 +45,9 @@ export default defineConfig(({ command }) => {
       define: {
         // Local renderer/server mode still uses the dev application identity and updater policy.
         "import.meta.env.OPENCODE_CHANNEL": JSON.stringify(channel === "local" ? "dev" : channel),
+        "import.meta.env.OPENCODE_SSH_RELEASE_REPOSITORY": JSON.stringify(
+          process.env.OPENCODE_SSH_RELEASE_REPOSITORY ?? "",
+        ),
       },
       build: {
         minify: command === "build",

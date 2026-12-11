@@ -72,16 +72,26 @@ fi
 printf 'OPENCODE_REMOTE_TARGET=%s\\n' "$target"
 `
 
-export function archiveUrl(target: string, version: string) {
+export function archiveUrl(target: string, version: string, releaseRepository?: string) {
   if (!/^(linux|darwin)-(x64-baseline|arm64)(-musl)?$/.test(target))
     throw new Failure({ code: "platform", detail: target })
 
-  return `https://registry.npmjs.org/@opencode/cli-${target}/-/cli-${target}-${requireVersion(version)}.tgz`
+  const tagVersion = requireVersion(version)
+
+  if (releaseRepository)
+    return `https://github.com/${releaseRepository}/releases/download/v${tagVersion}/cli-${target}.tar.gz`
+
+  return `https://registry.npmjs.org/@opencode/cli-${target}/-/cli-${target}-${tagVersion}.tgz`
 }
 
 type Source = { type: "download"; url: string } | { type: "archive" } | { type: "installer"; binary?: string }
 
-export function installScript(input: { version: string; directory?: string; source: Source }) {
+export function installScript(input: {
+  version: string
+  directory?: string
+  source: Source
+  releaseArchive?: boolean
+}) {
   const version = requireVersion(input.version)
 
   // The managed CLI installer also configures the user's shell PATH. Private
@@ -92,6 +102,8 @@ curl -fsSL https://raw.githubusercontent.com/anomalyco/opencode/v2/install | bas
 ${verifyScript('"$HOME/.opencode/bin/opencode"', version)}
 `
 
+  const binary = input.releaseArchive ? '"$stage/opencode"' : '"$stage/package/bin/opencode"'
+
   return `set -eu
 umask 077
 destination="$HOME"/${quote(`${input.directory ?? ".opencode/bin"}/opencode`)}
@@ -99,9 +111,9 @@ mkdir -p "$(dirname "$destination")"
 stage=$(mktemp -d "$(dirname "$destination")/.install-XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 ${stageBinary(input.source)}
-chmod 755 "$stage/package/bin/opencode"
-${verifyScript('"$stage/package/bin/opencode"', version)}
-mv "$stage/package/bin/opencode" "$destination"
+chmod 755 ${binary}
+${verifyScript(binary, version)}
+mv ${binary} "$destination"
 `
 }
 

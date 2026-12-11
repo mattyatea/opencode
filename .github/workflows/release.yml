@@ -167,6 +167,7 @@ jobs:
         run: bun run build
         env:
           NODE_OPTIONS: --max-old-space-size=4096
+          OPENCODE_SSH_RELEASE_REPOSITORY: ${{ github.repository }}
 
       - name: Pack desktop
         working-directory: packages/desktop
