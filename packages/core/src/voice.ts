@@ -1,6 +1,6 @@
 export * as Voice from "./voice.js"
 
-import { type AIError } from "@opencode/ai/effect"
+import { Secret, type AIError } from "@opencode/ai/effect"
 import {
   Realtime,
   type RealtimeEngine,
@@ -9,14 +9,13 @@ import {
   type RealtimeTransportInput,
   type RealtimeTransportType,
 } from "@opencode/ai/experimental"
-import { RequestExecutor } from "@opencode/ai/route"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Cause, Context, Duration, Effect, Layer, Redacted, Schedule, Schema } from "effect"
 import { Socket } from "effect/socket"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { Config } from "./config.js"
 import { Credential } from "./credential.js"
-import { requestExecutor, webSocketConstructor } from "./effect/app-node-platform.js"
+import { AIHttpClient, aiHttpClient, webSocketConstructor } from "./effect/app-node-platform.js"
 import { Flag } from "./flag.js"
 import { Integration } from "./integration.js"
 import { Location } from "./location.js"
@@ -118,7 +117,7 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Vo
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
-    const executor = yield* RequestExecutor.Service
+    const http = yield* AIHttpClient
     const integrations = yield* Integration.Service
     const config = yield* Config.Service
     const flags = yield* Flag.Service
@@ -251,10 +250,10 @@ export const layer = Layer.effect(
         transport: input.transport,
         ...access,
       }).pipe(
-        Effect.provideService(RequestExecutor.Service, executor),
+        Effect.provideService(HttpClient.HttpClient, http),
         Effect.mapError(
           (error: AIError): Error =>
-            error.reason._tag === "InvalidRequest" || error.reason._tag === "UnsupportedOperation"
+            REJECTED.has(error.reason._tag)
               ? new InvalidRequestError({ message: error.message })
               : new UnavailableError({ message: error.message, service: found.provider }),
         ),
@@ -484,7 +483,7 @@ export const node = makeLocationNode({
     Integration.node,
     Model.node,
     ModelsDev.node,
-    requestExecutor,
+    aiHttpClient,
     Config.node,
     Flag.node,
     Session.node,
@@ -501,12 +500,12 @@ const openCodeLive = { provider: "opencode" } as const
  */
 const sessionAccess = (provider: string, credential: Credential.Value, model: Model.Info | undefined) => {
   if (provider !== openCodeLive.provider)
-    return credential.type === "key" ? { apiKey: Redacted.make(credential.key) } : undefined
+    return credential.type === "key" ? { apiKey: Secret.make(credential.key) } : undefined
   const baseURL = model?.settings?.baseURL
   if (credential.type === "external" || typeof baseURL !== "string") return undefined
   const orgID = credential.metadata?.orgID
   return {
-    apiKey: Redacted.make(credential.type === "oauth" ? credential.access : credential.key),
+    apiKey: Secret.make(credential.type === "oauth" ? credential.access : credential.key),
     baseURL,
     ...(typeof orgID === "string" ? { headers: { "x-opencode-org-id": orgID } } : {}),
   }
@@ -522,3 +521,13 @@ const missingKeyMessage = {
   google:
     "Voice needs a Google API key on the server (a stored key, GEMINI_API_KEY, GOOGLE_GENERATIVE_AI_API_KEY, or GOOGLE_API_KEY).",
 } as const
+
+// The provider or the route rejected the request itself, rather than failing to serve it.
+const REJECTED = new Set<AIError["reason"]["_tag"]>([
+  "InvalidRequest",
+  "ContextOverflow",
+  "PayloadTooLarge",
+  "MediaLimit",
+  "InvalidReasoning",
+  "Unsupported",
+])

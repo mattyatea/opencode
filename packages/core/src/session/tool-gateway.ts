@@ -82,7 +82,7 @@ const layer = Layer.effect(
         ].filter((definition) => !exclude.has(definition.name))
         const instructions =
           tools.codeModeCatalog !== undefined && listed.some((definition) => definition.name === "execute")
-            ? CodeModeInstructions.render(CodeModeCatalog.summarize(tools.codeModeCatalog))
+            ? CodeModeInstructions.render(CodeModeCatalog.build(tools.codeModeCatalog))
             : undefined
         return { tools: listed, ...(instructions === undefined ? {} : { instructions }) }
       }),

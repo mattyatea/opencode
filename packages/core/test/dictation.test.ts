@@ -24,6 +24,7 @@ const generate = (reply: Effect.Effect<string, Generate.Error>) =>
       },
       image: () => Effect.die("unused"),
       decisions: () => Effect.die("unused"),
+      transcription: () => Effect.die("unused"),
     }),
   )
 

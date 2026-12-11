@@ -192,6 +192,8 @@ export interface MockServerConfig {
   onBackground?: (input: { sessionID: string }) => void
   // Serves `/api/experimental/automation*`; defaults to an empty list.
   automations?: AutomationInfo[]
+  // Serves `/api/experimental/flag`; every flag is off unless named here.
+  flags?: Record<string, boolean>
   // Serves the session-scoped persistent PTY routes and their connect WebSockets (`e2e/utils/persistent-pty.ts`).
   // Without it, the server has a working daemon and no terminals; `capability: false` makes the routes answer 503.
   persistentPty?: MockPersistentPtyConfig
@@ -372,7 +374,7 @@ export async function mockOpenCodeServer(page: Page, config: MockServerConfig) {
         .finally(() => {
           pump.busy = false
         })
-    }, 50)
+    }, 5)
 
     page.on("close", () => clearInterval(timer))
   }
@@ -1065,9 +1067,11 @@ function mockHandlers(
           })
           return stats ? Effect.succeed({ data: stats }) : unsupported("session statistics", "sessionStats")
         },
-        // No scenario turns on a feature flag, so every flag is off.
         flagList: (ctx) =>
-          Effect.sync(() => ({ location: location(config, requestDirectory(config, ctx.request)), data: {} })),
+          Effect.sync(() => ({
+            location: location(config, requestDirectory(config, ctx.request)),
+            data: config.flags ?? {},
+          })),
         // No scenario runs background jobs (Code Mode scripts or subagent work), so none is running.
         jobList: () => Effect.succeed({ data: [] }),
         worktreePullRequest: (ctx) =>
@@ -1097,6 +1101,29 @@ function mockHandlers(
 
             if (index === -1) return Effect.fail(new MockNotFound({ message: `Automation not found: ${ctx.params.automationID}` }))
             const updated: AutomationInfo = { ...list[index]!, status: "active", time: { ...list[index]!.time, updated: Date.now() } }
+            list[index] = updated
+
+            return Effect.succeed({ data: updated })
+          }),
+        automationRun: (ctx) =>
+          Effect.suspend(() => {
+            const list = config.automations ?? []
+            const index = list.findIndex((item) => item.id === ctx.params.automationID)
+
+            if (index === -1) return Effect.fail(new MockNotFound({ message: `Automation not found: ${ctx.params.automationID}` }))
+
+            const item = list[index]!
+
+            const updated: AutomationInfo = {
+              ...item,
+              runCount: item.runCount + 1,
+              lastRunAt: Date.now(),
+              lastOutcome: "fired",
+              // Like the server, a shell command is still running when the request returns.
+              ...(item.action.type === "shell" && { running: true }),
+              time: { ...item.time, updated: Date.now() },
+            }
+
             list[index] = updated
 
             return Effect.succeed({ data: updated })

@@ -54,7 +54,7 @@ export declare namespace Source {
     readonly render: {
       readonly initial: (current: A) => string
       readonly changed: (previous: A, current: A) => string | undefined
-      readonly removed?: (previous: A) => string
+      readonly removed?: (previous: A) => string | undefined
     }
   }
 }
@@ -122,9 +122,9 @@ export function make<A>(source: Source.Definition<A>): List {
       },
       removed: (previous) => {
         const decoded = decodeValue(previous)
-        return decoded === undefined || source.render.removed === undefined
-          ? undefined
-          : requireText(source.key, "removed", source.render.removed(decoded))
+        if (decoded === undefined || source.render.removed === undefined) return undefined
+        const text = source.render.removed(decoded)
+        return text === undefined ? undefined : requireText(source.key, "removed", text)
       },
     },
   ]

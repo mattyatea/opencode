@@ -20,6 +20,8 @@ import { SettingsVoice } from "./voice/voice"
 import { SettingsProviders } from "./providers/providers"
 import { SettingsModels } from "./models/models"
 import { SettingsUsage } from "./usage/usage"
+import { SettingsRoles } from "./roles/roles"
+import { SettingsSecrets } from "./secrets/secrets"
 import { SettingsServerGeneral, SettingsServerList } from "./servers/servers"
 import { SettingsServerSwitcher } from "./servers/switcher"
 import { SettingsServerUnavailable } from "./servers/unavailable"
@@ -34,6 +36,8 @@ import { SettingsServerDataScope } from "./server-scope"
 import { SettingsNavigation, SettingsPanel, type SettingsNavGroup } from "./navigation"
 import { SettingsProjectGeneral } from "./workspaces/project"
 import { ProjectSettingsExtensions } from "./workspaces/project-extensions"
+import { useSettings } from "./model"
+import { createEnvSecretsEnabled } from "@/secrets/enabled"
 import { useSettingsSurface } from "./surface"
 import { settingsViewRedirect } from "./route"
 import { pageIcons, pageLabels } from "./pages"
@@ -53,6 +57,8 @@ const serverTabs = [
   { value: "providers", icon: pageIcons.providers, label: "settings.providers.title" },
   { value: "models", icon: pageIcons.models, label: "settings.models.title" },
   { value: "voice", icon: pageIcons.voice, label: "settings.tab.voice" },
+  { value: "roles", icon: pageIcons.roles, label: "settings.roles.title" },
+  { value: "secrets", icon: pageIcons.secrets, label: "settings.tab.secrets" },
   { value: "extensions", icon: pageIcons.extensions, label: "settings.tab.extensions" },
   { value: "projects", icon: pageIcons.projects, label: "settings.tab.projects" },
   { value: "workspaces", icon: pageIcons.workspaces, label: "settings.tab.workspaces" },
@@ -64,6 +70,8 @@ const serverPages = {
   providers: { title: "settings.providers.title", description: "settings.providers.description" },
   models: { title: "settings.models.title", description: "settings.models.description" },
   voice: { title: "settings.tab.voice", description: "settings.voice.description" },
+  roles: { title: "settings.roles.title", description: "settings.roles.description" },
+  secrets: { title: "settings.secrets.title", description: "settings.secrets.description" },
   extensions: { title: "settings.tab.extensions", description: "settings.extensions.description" },
   projects: { title: "settings.projects.title", description: "settings.projects.description" },
   workspaces: { title: "settings.tab.workspaces", description: "settings.workspaces.description" },
@@ -178,6 +186,7 @@ function RootSettings() {
   const language = useLanguage()
   const platform = usePlatform()
   const dialog = useDialog()
+  const settings = useSettings()
   const surface = useSettingsSurface()
   const inventory = useSettingsServers()
 
@@ -197,12 +206,20 @@ function RootSettings() {
 
   const prefetchWorkspaces = useWorkspacesPrefetch(reachable)
   const activeDirectory = useSettingsDirectory(reachable)
+  const reachableCtx = useServerCtx(reachable)
+  const envSecrets = createEnvSecretsEnabled(() => reachableCtx()?.data)
   createEffect(() => {
     const view = surface.view()
 
     if (view.type !== "root") return
 
     if (view.tab === "experimental" && !experimentalSettingsAvailable) surface.open("general")
+
+    if (view.tab === "roles" && !settings.general.modelRoles()) surface.open("models")
+
+    // Wait for the server's flags, so a cold link to Secrets does not bounce while they load.
+    if (view.tab === "secrets" && reachableCtx()?.data.location.flags.list() !== undefined && !envSecrets())
+      surface.open("general")
   })
 
   const selectServer = (server: ServerConnection.Any) => surface.selectServer(ServerConnection.key(server))
@@ -215,12 +232,19 @@ function RootSettings() {
       .filter((item) => include(item.value))
       .map((item) => ({ value: item.value.id, icon: item.value.icon ?? pageIcons.extensions, label: item.value.title }))
 
+  const visibleServerTabs = createMemo(() =>
+    serverTabs.filter(
+      (item) =>
+        (item.value !== "roles" || settings.general.modelRoles()) && (item.value !== "secrets" || envSecrets()),
+    ),
+  )
+
   const groups = createMemo<SettingsNavGroup[]>(() =>
     [
       { items: rootClientTabs.map((item) => ({ ...item, label: language.t(item.label) })) },
       {
         items: [
-          ...serverTabs.map((item) => ({
+          ...visibleServerTabs().map((item) => ({
             ...item,
             label: language.t(item.label),
             onPrefetch: item.value === "workspaces" ? prefetchWorkspaces : undefined,
@@ -296,7 +320,7 @@ function RootSettings() {
         fallback={
           <Show when={surface.server()}>
             {(entry) => (
-              <For each={serverTabs.filter((item) => item.value !== "usage")}>
+              <For each={visibleServerTabs().filter((item) => item.value !== "usage")}>
                 {(item) => (
                   <SettingsPanel value={item.value}>
                     <SettingsServerUnavailable
@@ -336,10 +360,19 @@ function RootSettings() {
               <SettingsModels
                 active={surface.view().tab === "models"}
                 directory={activeDirectory()}
+                showTitleModel={!settings.general.modelRoles()}
                 provider={state.modelProvider}
                 headerAction={<SettingsServerSwitcher />}
                 onConsumeTarget={() => setState("modelProvider", undefined)}
               />
+            </SettingsPanel>
+            <Show when={settings.general.modelRoles()}>
+              <SettingsPanel value="roles">
+                <SettingsRoles directory={activeDirectory()} headerAction={<SettingsServerSwitcher />} />
+              </SettingsPanel>
+            </Show>
+            <SettingsPanel value="secrets">
+              <SettingsSecrets headerAction={<SettingsServerSwitcher />} />
             </SettingsPanel>
             <SettingsPanel value="extensions">
               <SettingsExtensions

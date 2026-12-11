@@ -1,5 +1,5 @@
 import { expect } from "bun:test"
-import { RequestExecutor } from "@opencode/ai/route"
+import { AIHttpClient } from "@opencode/core/effect/app-node-platform"
 import { Credential } from "@opencode/core/credential"
 import { Flag } from "@opencode/core/flag"
 import { Session } from "@opencode/core/session"
@@ -53,6 +53,7 @@ const resolveCredential: Integration.Interface["connection"]["resolve"] = (conne
 
 const unused = () => Effect.die("unused")
 
+const unusedHttp = Layer.succeed(AIHttpClient, HttpClient.make(() => Effect.die("Unexpected HTTP request")))
 const unusedSessions = Layer.mock(Session.Service, { revert: { stage: unused, clear: unused, commit: unused } })
 const unusedSockets = Layer.succeed(Socket.WebSocketConstructor, () => {
   throw new Error("unused")
@@ -159,7 +160,7 @@ const start = (
             modelsDev,
             mockModels(models),
             mockIntegration((id) => connections[id] ?? [], resolveCredential),
-            RequestExecutor.layer.pipe(
+            Layer.effect(AIHttpClient, Effect.service(HttpClient.HttpClient)).pipe(
               Layer.provide(
                 Layer.succeed(
                   HttpClient.HttpClient,
@@ -271,7 +272,7 @@ it.effect("lists voice models with availability and default without resolving cr
                 modelsDev,
                 mockModels(),
                 mockIntegration((id) => connections[id] ?? []),
-                Layer.mock(RequestExecutor.Service, {}),
+                unusedHttp,
               ),
             ),
           ),
@@ -392,7 +393,7 @@ it.effect("picks the voice provider from voice.provider, else an API key before 
                   { overrides },
                 ),
                 mockIntegration((id) => connections[id] ?? []),
-                Layer.mock(RequestExecutor.Service, {}),
+                unusedHttp,
                 unusedSessions,
                 unusedSockets,
                 modelsDev,
@@ -445,7 +446,7 @@ it.effect("offers hosted GPT-Live only while its config leaves it on, at the URL
                 modelsDev,
                 mockModels(models),
                 mockIntegration((id) => (id === "opencode" ? opencode.opencode : [])),
-                Layer.mock(RequestExecutor.Service, {}),
+                unusedHttp,
               ),
             ),
           ),
@@ -489,7 +490,7 @@ it.effect("reads models.dev with the active model_speeds flag instead of decodin
               unusedSockets,
               mockModels([]),
               mockIntegration(() => []),
-              Layer.mock(RequestExecutor.Service, {}),
+              unusedHttp,
             ),
           ),
         ),

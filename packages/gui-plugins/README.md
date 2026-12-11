@@ -851,6 +851,7 @@ export const builtins = compose({
   sources,
   goal,
   "provider-usage": providerUsage,
+  "mcp-app": mcpApp,
 })
 ```
 
@@ -877,6 +878,7 @@ export const builtins = compose({
   sources: { ...sources, windowEntry: eager(sourcesRenderer) },
   goal: { ...goal, windowEntry: eager(goalRenderer) },
   "provider-usage": { ...providerUsage, windowEntry: eager(providerUsageRenderer) },
+  "mcp-app": { ...mcpApp, windowEntry: eager(mcpAppRenderer) },
 })
 ```
 
