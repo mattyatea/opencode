@@ -1,3 +1,4 @@
+import { $ } from "bun"
 import { existsSync } from "node:fs"
 import path from "node:path"
 import { promisify } from "node:util"
@@ -8,16 +9,27 @@ import { collectFiles } from "./files"
 const DEFAULT_WEB_DIR = path.resolve(import.meta.dirname, "../../desktop/target/web")
 const REQUIRED_WEB_ASSETS = ["index.html", "boot.js", "app.js", "app_bg.wasm"] as const
 
-export async function buildAppArchive(channel: string, _version: string, options?: { skipBuild?: boolean }) {
+export async function buildAppArchive(channel: string, version: string, options?: { skipBuild?: boolean }) {
   if (options?.skipBuild) return AppArchive.encode([])
   const explicit = process.env.OPENCODE_WEB_DIR?.trim()
-  const root = explicit ? path.resolve(explicit) : DEFAULT_WEB_DIR
+  const solid = !explicit && process.env.OPENCODE_FORK_WEB === "solid"
+  const app = path.resolve(import.meta.dirname, "../../app")
+  if (solid) {
+    await $`bun run build`.cwd(app).env({
+      ...process.env,
+      OPENCODE_CHANNEL: channel,
+      VITE_OPENCODE_SERVER_MODE: "origin",
+      VITE_OPENCODE_VERSION: version,
+    })
+  }
+  const root = explicit ? path.resolve(explicit) : solid ? path.join(app, "dist") : DEFAULT_WEB_DIR
+  if (solid && !existsSync(path.join(root, "index.html"))) throw new Error(`Missing Solid web build at ${root}`)
   if (!existsSync(root)) {
     throw new Error(
       `Rune Web bundle not found at ${root}. Build packages/desktop/apps/web (cd packages/desktop && pwsh scripts/web.ps1 -NoServe), set OPENCODE_WEB_DIR, or pass --skip-web-ui for a headless build.`,
     )
   }
-  const missing = REQUIRED_WEB_ASSETS.filter((asset) => !existsSync(path.join(root, asset)))
+  const missing = solid ? [] : REQUIRED_WEB_ASSETS.filter((asset) => !existsSync(path.join(root, asset)))
   if (missing.length > 0) {
     throw new Error(
       `Rune Web bundle at ${root} is incomplete (missing ${missing.join(", ")}). Rebuild packages/desktop/apps/web or pass --skip-web-ui for a headless build.`,

@@ -30,6 +30,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  OPENCODE_FORK_WEB: solid
+
 defaults:
   run:
     shell: bash
