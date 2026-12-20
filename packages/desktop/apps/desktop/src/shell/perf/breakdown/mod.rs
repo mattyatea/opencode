@@ -593,14 +593,11 @@ pub(super) fn attachment_heap_bytes(att: &Attachment, seen_bytes: &mut HashSet<u
 
 fn notice_heap_bytes(n: &Notice, seen_bytes: &mut HashSet<usize>) -> usize {
     let body = match &n.kind {
-        NoticeKind::Agent { agent, previous } => {
-            agent.capacity().saturating_add(previous.as_ref().map_or(0, String::capacity))
-        }
+        NoticeKind::Agent { agent, previous } => agent.capacity().saturating_add(previous.as_ref().map_or(0, String::capacity)),
+        NoticeKind::Task { sender, session, body } => sender.len() + session.len() + body.len(),
         NoticeKind::Model { model, previous } => model_ref_arc_bytes(model, seen_bytes)
             .saturating_add(previous.as_ref().map_or(0, |p| model_ref_arc_bytes(p, seen_bytes))),
-        NoticeKind::Moved { directory, previous } => {
-            directory.capacity().saturating_add(previous.as_ref().map_or(0, String::capacity))
-        }
+        NoticeKind::Moved { directory, previous } => directory.capacity().saturating_add(previous.as_ref().map_or(0, String::capacity)),
         NoticeKind::Instructions { sources } => vec_bytes(sources).saturating_add(sat_sum(sources.iter().map(String::capacity))),
         NoticeKind::Finished(f) => f
             .agent
@@ -651,6 +648,8 @@ fn session_heap_bytes(s: &SessionInfo, seen_bytes: &mut HashSet<usize>) -> usize
                 .saturating_add(r.revert.as_deref().map_or(0, str::len))
                 .saturating_add(r.custom_outcome.as_deref().map_or(0, str::len))
                 .saturating_add(r.fork_source.heap_bytes(seen_bytes))
+                .saturating_add(r.task_parent.as_ref().map_or(0, |id| id.heap_bytes(seen_bytes)))
+                .saturating_add(r.workspace_id.as_ref().map_or(0, |id| id.heap_bytes(seen_bytes)))
         });
         size_of::<SessionCold>().saturating_add(rare_bytes)
     });

@@ -438,8 +438,13 @@ const REGISTRATION =
     DUMP_REGISTRATIONS;
 
 // The CLI on PATH, the managed one, or one this app installed, plus any live service registration
-// (even if no CLI was found on PATH or `service status` didn't report a URL).
-command.discoverScript = function discoverScript() {
+// (even if no CLI was found on PATH or `service status` didn't report a URL). When this app has
+// already staged the exact Desktop version at `destination`, prefer it so fork builds use their
+// matching CLI rather than an older binary found first.
+command.discoverScript = function discoverScript(version) {
+    const preferred = command.isForkVersion(version) && command.validVersion(version)
+        ? `if [ -x "${command.binaryPath(version)}" ]; then cli="${command.binaryPath(version)}"; fi\n`
+        : "";
     return (
         'set -eu\n' +
         'cli=$(command -v opencode || true)\n' +
@@ -449,6 +454,7 @@ command.discoverScript = function discoverScript() {
         '    if [ -x "$binary" ]; then cli="$binary"; fi\n' +
         "  done\n" +
         "fi\n" +
+        preferred +
         'if [ -n "$cli" ]; then printf \'OPENCODE_SSH_CLI=%s\\n\' "$cli"; fi\n' +
         REGISTRATION
     );
@@ -500,9 +506,20 @@ const ARCHIVES = Object.freeze({
     "linux-arm64-musl": true,
 });
 
+const FORK_RELEASE_REPOSITORY = "mattyatea/opencode";
+const FORK_VERSION_RE = /-(?:mattyatea)?fork(?=$|[.-])/i;
+
+// Fork releases publish CLI archives as GitHub release assets instead of npm tarballs.
+command.isForkVersion = function isForkVersion(version) {
+    return typeof version === "string" && FORK_VERSION_RE.test(version);
+};
+
 command.archiveUrl = function archiveUrl(target, version) {
-    if (!hasOwn(ARCHIVES, target)) {
+    if (!hasOwn(ARCHIVES, target) || typeof version !== "string" || !command.validVersion(version) || version === "local") {
         return null;
+    }
+    if (command.isForkVersion(version)) {
+        return `https://github.com/${FORK_RELEASE_REPOSITORY}/releases/download/v${version}/cli-${target}.tar.gz`;
     }
     return `https://registry.npmjs.org/@opencode/cli-${target}/-/cli-${target}-${version}.tgz`;
 };
@@ -515,14 +532,23 @@ command.latestMetadataUrl = function latestMetadataUrl(target) {
 };
 
 // Installs the CLI from `url` into this app's own folder on the host, checking that it runs.
-command.installScript = function installScript(version, url) {
+// npm tarballs keep the binary under `package/bin/opencode`; GitHub release archives put it at
+// the archive root.
+command.installScript = function installScript(version, url, releaseArchive) {
     const destination = command.quote(`.opencode/desktop-ssh/${version}/opencode`);
+    const binary = releaseArchive ? '"$stage/opencode"' : '"$stage/package/bin/opencode"';
     return (
         'set -eu\numask 077\ndestination="$HOME"/' +
         destination +
         '\nmkdir -p "$(dirname "$destination")"\nstage=$(mktemp -d "$(dirname "$destination")/.install-XXXXXX")\ntrap \'rm -rf "$stage"\' EXIT\nurl=' +
         command.quote(url) +
-        '\nif command -v curl >/dev/null 2>&1; then\n  curl -fsSL --connect-timeout 15 --max-time 180 "$url" -o "$stage/archive.tgz"\nelse\n  wget -T 180 -O "$stage/archive.tgz" "$url"\nfi\ntar -xzf "$stage/archive.tgz" -C "$stage"\nchmod 755 "$stage/package/bin/opencode"\n"$stage/package/bin/opencode" --version >/dev/null\nmv "$stage/package/bin/opencode" "$destination"\n'
+        '\nif command -v curl >/dev/null 2>&1; then\n  curl -fsSL --connect-timeout 15 --max-time 180 "$url" -o "$stage/archive.tgz"\nelse\n  wget -T 180 -O "$stage/archive.tgz" "$url"\nfi\ntar -xzf "$stage/archive.tgz" -C "$stage"\nchmod 755 ' +
+        binary +
+        '\ntest "$(' +
+        binary +
+        ` --version | awk '{print $NF}' | sed 's/^v//')" = ${command.quote(version)}\nmv ` +
+        binary +
+        ' "$destination"\n'
     );
 };
 

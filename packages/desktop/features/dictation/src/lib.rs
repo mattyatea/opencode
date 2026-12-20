@@ -1,4 +1,4 @@
-//! Dictation through Hex: the mic in the composer's toolbar, or ⇧⌘M, records and puts the words
+//! Dictation through Hex or MLX: the mic in the composer's toolbar, or ⇧⌘M, records and puts the words
 //! at the caret, ready to edit. A press starts and a second press (or the stop) finishes;
 //! holding ⇧⌘M past `HOLD` talks until it comes up. Esc throws the recording away. Send or ⏎
 //! while it listens finishes and sends with the words, as the iOS app's Send does; otherwise
@@ -13,7 +13,7 @@
 //! live stream from the app's own microphone, which also sends the words so far). Hex pastes nothing,
 //! so the composer keeps its focus. An installed Hex that isn't running starts on the press.
 //!
-//! The mic shows only while Hex is present (and the dictation shortcut is ignored when it isn't).
+//! The mic shows when MLX is selected or Hex is present.
 //! Headless runs, scenes, fixtures, and the storybook use a fake Hex unless `SEER_HEX` names an
 //! endpoint file, so they never open the microphone.
 //!
@@ -26,14 +26,15 @@ mod delivery;
 mod machine;
 mod view;
 mod watch;
+mod worker;
+pub use worker::{MlxCommand, MlxWorker};
 
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub use hex_client::{Fix, Heard, Presence, Problem};
-use hex_client::Cmd;
 use rune::machine::{Attempt, Seq};
 use rune::{Chord, ChordKey, ChordMod, Key, KeyEvent, PhysicalKeyCode, TextEdit, Tx, WakeKey, Waker};
 
@@ -41,8 +42,6 @@ use machine::{Effect, Event, Notice, Phase, Rec, step};
 pub use view::{overlay, preview, toolbar};
 use watch::Backend;
 
-/// Who Hex says is recording.
-const SOURCE: &str = "OpenCode";
 /// Holding the shortcut longer than this is push-to-talk: the recording ends when it comes up.
 pub(crate) const HOLD: f64 = 0.3;
 /// "Preparing dictation…" shows once Hex has taken this long to start, so a quick start shows
@@ -161,6 +160,9 @@ impl DictationTarget<'_> {
 
 /// Host state and callbacks required by Hex voice dictation in the composer.
 pub trait DictationHost: opencode_kernel::AppEnv {
+    fn use_mlx(&self) -> bool;
+    fn mlx_worker(&self) -> MlxWorker;
+    fn cleanup_button(&self) -> bool;
     fn dictation(&self) -> &Dictation;
     fn dictation_mut(&mut self) -> &mut Dictation;
     /// A toolbar click explicitly targets the composer, even from another editor.
@@ -194,17 +196,11 @@ pub trait DictationHost: opencode_kernel::AppEnv {
 }
 
 pub(crate) fn resolve_backend(host: &dyn DictationHost) -> &Backend {
-    host.dictation().backend.get_or_init(|| watch::detect(host))
-}
-
-fn ensure_backend(host: &mut dyn DictationHost) {
-    if host.dictation().backend.get().is_none() {
-        let backend = watch::detect(&*host);
-        drop(host.dictation().backend.set(backend));
+    let backend = host.dictation().backend.get_or_init(|| watch::detect(host));
+    if !matches!(backend, Backend::Fake) && host.use_mlx() {
+        return &Backend::Mlx;
     }
-    if matches!(host.dictation().backend.get(), Some(Backend::Fake)) && host.dictation().presence.is_none() {
-        host.dictation_mut().presence = Some(Presence::Running);
-    }
+    backend
 }
 
 pub struct Dictation {
@@ -317,7 +313,7 @@ impl Dictation {
     pub(crate) fn shows_mic(&self, backend: &Backend) -> bool {
         self.active()
             || matches!(self.phase, Phase::Failed { .. })
-            || matches!(backend, Backend::Fake)
+            || matches!(backend, Backend::Fake | Backend::Mlx)
             || self.presence.is_some_and(|p| p != Presence::Missing)
     }
 
@@ -345,7 +341,7 @@ impl Dictation {
     /// Cancels any active recording thread and transitions into `Failed(why)`.
     pub fn fail(&mut self, why: Problem, now: f64) {
         if let (_, Some(Effect::Cancel(cmd))) = step(self, Event::Fail { problem: why, now }) {
-            let _ = cmd.send(Cmd::Cancel).ok();
+            cmd.cancel();
         }
     }
 }
@@ -438,7 +434,7 @@ pub fn apply_fix(host: &mut dyn DictationHost, fix: Fix, tx: &mut Tx) {
     // The fake (storybook, headless) opens nothing.
     let support = match resolve_backend(&*host) {
         Backend::Hex { support, .. } => support.clone(),
-        Backend::Fake => {
+        Backend::Fake | Backend::Mlx => {
             dismiss_notice(host);
             return;
         }
@@ -461,7 +457,14 @@ pub fn apply_fix(host: &mut dyn DictationHost, fix: Fix, tx: &mut Tx) {
 
 /// Steps the machine and carries out its worker command.
 fn run(host: &mut dyn DictationHost, event: Event) -> bool {
-    ensure_backend(host);
+    run_with_cleanup(host, event, false)
+}
+
+fn run_with_cleanup(host: &mut dyn DictationHost, event: Event, cleanup: bool) -> bool {
+    if matches!(event, Event::Start { .. }) {
+        let presence = resolve_backend(host).watch(None);
+        host.dictation_mut().presence = presence;
+    }
     let (took, effect) = step(host.dictation_mut(), event);
     match effect {
         Some(Effect::Start(attempt)) => {
@@ -470,34 +473,15 @@ fn run(host: &mut dyn DictationHost, event: Event) -> bool {
             {
                 drop(host.dictation().waker.set(wake));
             }
-            let d = host.dictation_mut();
-            if let Some(Backend::Hex { file, support }) = d.backend.get() {
-                let (cmd, rx) = mpsc::channel();
-                let (file, support, heard, waker) = (
-                    file.clone(),
-                    support.clone(),
-                    d.heard.clone(),
-                    d.waker.clone(),
-                );
-                let wakes = waker.get().is_some();
-                std::thread::spawn(move || {
-                    hex_client::dictate(&file, &support, SOURCE, &rx, &mut |h| {
-                        heard.lock().unwrap_or_else(|e| e.into_inner()).push((attempt, h));
-                        if let Some(wake) = waker.get() {
-                            wake();
-                        }
-                    });
-                });
-                step(d, Event::ThreadStarted { attempt, cmd, wakes });
-            }
+            worker::start(host, attempt);
         }
         Some(Effect::Stop) => {
             if let Some(cmd) = host.dictation().rec().and_then(Rec::cmd) {
-                let _ = cmd.send(Cmd::Stop).ok();
+                cmd.stop(cleanup);
             }
         }
         Some(Effect::Cancel(cmd)) => {
-            let _ = cmd.send(Cmd::Cancel).ok();
+            cmd.cancel();
         }
         None => {}
     }
@@ -648,7 +632,7 @@ fn next_wake(d: &Dictation, now: f64) -> Option<f64> {
             if rec.is_fake() && !d.stall {
                 next = next.min(*stopped + FAKE_TRANSCRIBE);
             }
-            next.min(*stopped + FINISH_LIMIT)
+            next.min(*stopped + rec.finish_limit())
         }
     };
     next.is_finite().then(|| next.max(now + 0.001))
@@ -671,7 +655,7 @@ pub fn poll(host: &mut dyn DictationHost, now: f64, tx: &mut Tx) -> bool {
     // The watcher's look, once the toolbar has started it: one atomic load, no file. Written
     // only when it moved, and nothing else is until a recording runs.
     if host.dictation().watching.get() {
-        let presence = resolve_backend(&*host).watch(None);
+        let presence = host.dictation().backend.get().and_then(|backend| backend.watch(None));
         if presence != host.dictation().presence {
             host.dictation_mut().presence = presence;
             presence_changed = true;

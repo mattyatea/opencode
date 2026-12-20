@@ -11,6 +11,8 @@
 #![forbid(unsafe_code)]
 
 pub mod host;
+mod dictation;
+pub use dictation::{DictationCatalog, DictationSettings};
 mod mode_card;
 pub mod new_navigation;
 pub mod row_layout;
@@ -58,6 +60,7 @@ impl SettingsScreen {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
+    pub dictation: Box<DictationSettings>,
     /// The composer's agent picker (`general.showCustomAgents`); the agent still applies when it's hidden.
     pub show_agent: bool,
     pub scheme: Scheme,
@@ -189,6 +192,7 @@ impl Default for Settings {
         Settings {
             // Desktop shows the composer's agent picker by default (`settings/model.tsx:308`,
             // `showCustomAgents: true`).
+            dictation: Box::default(),
             show_agent: true,
             scheme: Scheme::default(),
             fold_user: false,
@@ -283,6 +287,7 @@ impl Settings {
     fn to_json_base(&self) -> Value {
         let mut m = Map::with_capacity(43);
         m.insert("showAgentPicker".into(), json!(self.show_agent));
+        m.insert("dictation".into(), self.dictation.to_json());
         m.insert("appearance".into(), json!(self.scheme.name()));
         m.insert("foldUserMessages".into(), json!(self.fold_user));
         m.insert("terminalPlacement".into(), json!(self.terminal_placement.name()));
@@ -331,6 +336,7 @@ impl Settings {
         let code_font = v["codeFont"].as_str().filter(|&s| s != "IBM Plex Mono");
         let strings = |val: &Value| -> Vec<String> { val.as_array().map(|a| a.iter().filter_map(|m| m.as_str().map(str::to_owned)).collect()).unwrap_or_default() };
         Settings {
+            dictation: Box::new(DictationSettings::from_json(&v["dictation"])),
             show_agent: v["showAgentPicker"].as_bool().unwrap_or(true),
             scheme: Scheme::ALL.into_iter().find(|s| Some(s.name()) == v["appearance"].as_str()).unwrap_or_default(),
             fold_user: v["foldUserMessages"].as_bool().unwrap_or(d.fold_user),

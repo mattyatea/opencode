@@ -543,6 +543,10 @@ impl SettingsHost for App {
         self.set_server_hidden_tx(key, hidden, tx);
     }
 
+    fn dictation_local_server(&self) -> Option<opencode_kit::client::Server> {
+        crate::servers::runtime::own_server()
+    }
+
     fn can_toggle_local_server(&self) -> bool {
         self.live() && crate::servers::has_local_server_slot()
     }

@@ -148,6 +148,14 @@ impl MentionsHost for App {
         self.project_at(dir).map(|p| p.id.clone())
     }
 
+    fn session_in_project(&self, session: &SessionInfo, project_id: &str) -> bool {
+        if self.project(session.project.as_str()).is_some() {
+            session.project == project_id
+        } else {
+            self.project_for_session(session).is_some_and(|p| p.id == project_id)
+        }
+    }
+
     fn project_label(&self, session: &SessionInfo) -> String {
         App::project_label(self, session)
     }

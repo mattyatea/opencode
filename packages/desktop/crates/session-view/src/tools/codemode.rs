@@ -204,7 +204,7 @@ pub(crate) fn mcp_min_width(
         return Some(f32::INFINITY);
     }
     let called_w = rune::text::measure(
-        opencode_i18n::t!("ui.timeline.codemode.called"),
+        call_label(tool_name),
         &[],
         UI,
         None,
@@ -266,7 +266,7 @@ fn mcp_trigger_button_face(p: &Pal, c: &Call, d: Display, expandable: bool, titl
     let arg_count = ci.map_or(0, |x| x.arg_count);
     let repeat = sum.repeat_count();
     let id = format!("tool-{}", c.id);
-    let called = opencode_i18n::t!("ui.timeline.codemode.called");
+    let called = call_label(c.name);
     let mut words = row()
         .key("words")
         .gap(6.0)
@@ -473,13 +473,51 @@ fn mcp_params_card(p: &Pal, inp: &Value, copy_btn: El, large_body: &dyn Fn(&str)
 }
 
 /// Arbitrary / MCP namespaced tool call (`McpTool`, `codemode-tools.tsx:114-224`):
+pub(super) fn task_label(name: &str) -> Option<&'static str> {
+    use opencode_i18n::t;
+    Some(match name {
+        "opencode.task_create" => t!("ui.tool.task.create"),
+        "opencode.task_read" => t!("ui.tool.task.read"),
+        "opencode.task_send" => t!("ui.tool.task.send"),
+        "opencode.task_tree" => t!("ui.tool.task.tree"),
+        _ => return None,
+    })
+}
+
+fn call_label(name: &str) -> &'static str {
+    task_label(name).unwrap_or_else(|| opencode_i18n::t!("ui.timeline.codemode.called"))
+}
+
+pub(super) fn task_link<S: TimelineHost>(s: &S, p: &Pal, target: &str) -> Option<El> {
+    if target.is_empty() || !s.can_open_session() {
+        return None;
+    }
+    let tip = crate::user_parts::session_tip(target, None);
+    let id = target.to_owned();
+    Some(row().key("task-target").role("link").label(tip.clone()).help(tip)
+        .px(4.0).py(2.0).radius(4.0).hover(p.hover).focus_default(p)
+        .child(text(opencode_i18n::t!("session.reference.open")).font(UI).color(p.muted))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| {
+            tx.instant();
+            s.open_session(&id, tx);
+        }))
+}
+
+fn task_action<S: TimelineHost>(s: &S, p: &Pal, c: &Call) -> Option<El> {
+    match c.name {
+        "opencode.task_create" => task_link(s, p, c.summary().meta_session_id()?),
+        "opencode.task_send" | "opencode.task_read" => task_link(s, p, c.payload.input()["targetID"].as_str()?),
+        _ => None,
+    }
+}
+
 /// `Called <namespace.method> (k: v, …) [×N]`, expanding into a structured parameter card only
 /// when args overflow or contain nested values.
 pub fn mcp_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
     let sum = c.summary();
     let expandable = mcp_expandable(s, cx.session, sum, c.name, sum.repeat_count());
     let d = Display::of(s, cx, c, expandable);
-    let called = opencode_i18n::t!("ui.timeline.codemode.called");
+    let called = call_label(c.name);
     let title = if d.busy() {
         crate::working::shimmer(s, p, called, UI).key("title")
     } else {
@@ -493,8 +531,9 @@ pub fn mcp_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
             format!("tool-{}", c.id),
         ));
     }
-    let actions: Vec<El> = super::source_execute_code_action(s, p, cx.session, c)
+    let actions: Vec<El> = task_action(s, p, c)
         .into_iter()
+        .chain(super::source_execute_code_action(s, p, cx.session, c))
         .chain(s.tool_row_action(p, cx.session, c))
         .collect();
     let line = super::action_line(

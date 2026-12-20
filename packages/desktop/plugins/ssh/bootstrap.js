@@ -1,6 +1,8 @@
 // Remote CLI discovery, install, and startup for the SSH plugin's app half (`bootstrap.ts`).
 // Runs sequentially per connection attempt: connects to any running remote service first, then
-// tries starting an already-installed CLI, and installs from npm only when no usable CLI starts.
+// tries starting an already-installed CLI, and installs only when no usable CLI starts. Fork
+// versions install the matching GitHub release archive; upstream versions use npm tarballs and
+// can fall back to npm `latest` for unpublished/dev builds.
 
 const command = require("./command");
 const decode = require("./decode");
@@ -56,28 +58,27 @@ module.exports = function createBootstrap(deps) {
         return url ? { version: latestVersion, url } : null;
     }
 
-    async function ensureInstalled(attempt, args, version, url) {
+    async function ensureInstalled(attempt, args, version, url, releaseArchive) {
         const check = await ssh(attempt, args, command.versionScript(`"${command.binaryPath(version)}"`), 600);
         if (!check) {
             return { stopped: true };
         }
-        if (check.ok && command.parseVersion(check.stdout) !== null) {
+        if (check.ok && command.parseVersion(check.stdout) === version) {
             return { ok: true };
         }
-        const installed = await ssh(attempt, args, command.installScript(version, url), 600);
+        const installed = await ssh(attempt, args, command.installScript(version, url, releaseArchive), 600);
         if (!installed) {
             return { stopped: true };
         }
         return installed;
     }
 
-    // `bootstrap.ts`: connect to any running remote service regardless of version; else start an
-    // already-installed remote CLI without forcing a version match; only install from npm when no
-    // usable CLI is on the host, falling back to npm `latest` for unpublished/dev builds.
+    // Prefer a running service. Only install when no usable CLI is on the host.
     return async function bootstrap(attempt, target) {
         const args = command.sshArgs(target);
         args.push(target.host, "sh -l -s");
-        const found = await ssh(attempt, args, command.discoverScript(), 600);
+        const rawVersion = Server.Version() || "";
+        const found = await ssh(attempt, args, command.discoverScript(rawVersion), 600);
         if (!found) {
             return;
         }
@@ -139,17 +140,21 @@ module.exports = function createBootstrap(deps) {
             fail(attempt, command.failure("platform", combineDetail(platform || "", lastServiceDetail)));
             return;
         }
-        const rawVersion = Server.Version() || "";
         let installVersion = rawVersion !== "local" && command.validVersion(rawVersion) ? rawVersion : null;
         let installUrl = installVersion ? command.archiveUrl(platform, installVersion) : null;
+        const releaseArchive = command.isForkVersion(rawVersion);
         if (installVersion && installUrl) {
-            const installed = await ensureInstalled(attempt, args, installVersion, installUrl);
+            const installed = await ensureInstalled(attempt, args, installVersion, installUrl, releaseArchive);
             if (installed.stopped) {
                 return;
             }
             if (!installed.ok) {
                 const head = await Http.FetchAsync({ url: installUrl, method: "HEAD", timeout: 30 });
                 if (!isActive(attempt)) {
+                    return;
+                }
+                if (head.status === 404 && releaseArchive) {
+                    fail(attempt, command.failure("unpublished", combineDetail(rawVersion, lastServiceDetail)));
                     return;
                 }
                 if (head.status === 404) {
@@ -172,7 +177,7 @@ module.exports = function createBootstrap(deps) {
             }
             installVersion = latest.version;
             installUrl = latest.url;
-            const installed = await ensureInstalled(attempt, args, installVersion, installUrl);
+            const installed = await ensureInstalled(attempt, args, installVersion, installUrl, false);
             if (installed.stopped) {
                 return;
             }

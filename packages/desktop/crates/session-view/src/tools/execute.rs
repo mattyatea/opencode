@@ -154,8 +154,11 @@ pub fn execute<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call, after_changes
         if plan.hidden > 0 {
             list = list.child(more_button::<S>(p, c.id, presses + 1, plan.hidden));
         }
+        let mut tasks = plan.tasks.iter().peekable();
         for (idx, fc) in plan.visible.iter().enumerate() {
-            list = list.child(call_row(s, p, cx, c, plan.hidden + idx, fc));
+            let link = tasks.next_if(|(i, _)| *i == idx)
+                .and_then(|(_, target)| super::codemode::task_link(s, p, target));
+            list = list.child(call_row(s, p, cx, c, plan.hidden + idx, fc, link));
         }
     }
     if output_here {
@@ -183,6 +186,8 @@ const _: () = assert!(std::mem::size_of::<FlatCall>() <= 48);
 struct FlatCallsPlan {
     hidden: usize,
     visible: Box<[FlatCall]>,
+    /// Sparse links in visible row order keep ordinary calls at 48 bytes.
+    tasks: Box<[(usize, Box<str>)]>,
 }
 
 /// How many of a script's latest calls show when it opens, and how many more each "+N more" adds.
@@ -291,11 +296,11 @@ fn call_input_box(p: &Pal, knobs: &rune_knobs::Knobs, c: &Call, range: (u32, u32
     ))
 }
 
-fn call_row<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call, n: usize, fc: &FlatCall) -> El {
+fn call_row<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call, n: usize, fc: &FlatCall, link: Option<El>) -> El {
     let id = c.id;
     let opens = fc.raw_input_range.is_some();
     let open = opens && trigger_inner::sub_key_open_indexed(s.expanded(), id, "call", n);
-    let name = &*fc.tool;
+    let name = super::codemode::task_label(&fc.tool).unwrap_or(&fc.tool);
     let shimmer = (fc.running && cx.live).then(|| crate::working::shimmer(s, p, name, UI.lh(20.0)));
     let mut line = trigger_inner::execute_call_line(
         p,
@@ -310,6 +315,9 @@ fn call_row<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call, n: usize, fc: &F
         line = line
             .cursor(rune::Cursor::Pointer)
             .on_press(crate::disclosure::toggle::<S>(k, format!("tool-{id}")));
+    }
+    if let Some(link) = link {
+        line = row().w_full().center_y().child(line.shrink().min_w(0.0)).child(link);
     }
     let input = if open { fc.raw_input_range.and_then(|range| call_input_box(p, s.knobs(), c, range)) } else { None };
     trigger_inner::execute_call_item(n, line, input)

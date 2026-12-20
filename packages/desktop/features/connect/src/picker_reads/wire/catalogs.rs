@@ -274,6 +274,18 @@ impl<'a> JsonScanner<'a> {
         self.read_object(depth, |sc, k, d| {
             if k == "model" {
                 obj.model = sc.read_opt_non_null_value(d)?;
+            } else if k == "experimental" {
+                let mut enabled = false;
+                if sc.read_opt_object(d, |sc, key, depth| {
+                    if key == "paste_files" {
+                        enabled = sc.read_opt_bool(depth)?.unwrap_or(false);
+                    } else {
+                        sc.skip_value(depth)?;
+                    }
+                    Ok(())
+                })? {
+                    obj.paste_files = Some(enabled);
+                }
             } else if let Some(idx) = PLUGIN_KEYS.iter().position(|&pk| pk == k) {
                 obj.plugins[idx] = sc.read_opt_non_null_value(d)?;
             } else {
@@ -311,7 +323,7 @@ impl<'a> JsonScanner<'a> {
                 let Some(info) = info else { return Ok(()) };
                 info
             } else {
-                RawConfigObj { model: None, plugins: top_plugins }
+                RawConfigObj { plugins: top_plugins, ..Default::default() }
             };
             write_slim_config_item(&mut arr, is_doc, &kept).map_err(json_err)
         })?;

@@ -379,7 +379,7 @@ pub fn home_roots<'a>(host: &'a dyn HomeSearchHost, selected: Option<&Project>) 
     let selected = selected.cloned();
     host.merged_roots_with(extra)
         .into_iter()
-        .filter(move |ses| !ses.is_archived() && selected.as_ref().is_none_or(|proj| host.session_in_project(ses, proj)))
+        .filter(move |ses| ses.task_parent().is_none() && !ses.is_archived() && selected.as_ref().is_none_or(|proj| host.session_in_project(ses, proj)))
 }
 
 /// Opens result `id`, closing the search; a session only its messages matched opens with Find

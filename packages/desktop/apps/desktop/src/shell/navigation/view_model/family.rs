@@ -33,7 +33,7 @@ pub(super) fn family_requests(sessions: &[Rc<NavSession>], subagents: bool) -> F
         }
         let req = FamilyRequest { kind: s.status, since: s.request_since.unwrap_or(s.activity) };
         record(idx, req);
-        if !subagents && s.parent_id.is_some() {
+        if !subagents && !s.task && s.parent_id.is_some() {
             seen.clear();
             seen.insert(idx);
             let mut cur = idx;
@@ -43,7 +43,7 @@ pub(super) fn family_requests(sessions: &[Rc<NavSession>], subagents: bool) -> F
                     break;
                 }
                 cur = pidx;
-                if sessions[cur].parent_id.is_none() {
+                if sessions[cur].task || sessions[cur].parent_id.is_none() {
                     record(cur, req);
                     break;
                 }

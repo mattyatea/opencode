@@ -6,6 +6,7 @@ use rune_kit::{ButtonVariant, ScrollBar, ScrollBarStyle};
 pub(crate) mod fold;
 pub(crate) mod browse;
 pub(crate) mod list;
+pub(crate) mod narrow;
 pub(crate) mod projects;
 mod row;
 mod search;
@@ -269,7 +270,6 @@ fn sessions_column(s: &App, p: &Pal, selected: Option<&model::Project>, tier: Ti
     let can_create = selected.is_some() || !s.used_projects().is_empty() || crate::start_location::no_project(s);
     let open = s.kernel.slots.get(&crate::restore::RESTORE).inbox.home_automations;
     let groups = s.home_groups(selected);
-    let (nav_ids, nav_ids_ver) = row::cached_nav_ids(&groups, open);
     let snap = list::HomeStatusSnap::of(s);
     // Each row: `ps-3 pe-3`, the 16 pt avatar and `gap-1.5` before its labels.
     let labels_w = (width - 12.0 - 12.0 - 16.0 - row::ROW_GAP).max(0.0);
@@ -297,72 +297,79 @@ fn sessions_column(s: &App, p: &Pal, selected: Option<&model::Project>, tier: Ti
     let mut list = col().key("groups").w_full().on_hover_change(|s: &mut App, inside, tx: &mut Tx| s.hold_home_order(inside, tx));
     if has_items { list = list.role("list"); }
     if count > 0 { list = list.pt(tier.pick(4.0, 12.0)).pb(64.0); }
-    // Headers and rows are siblings, as Desktop's are, so a stuck header stays until the next
-    // one, drawn over it, takes its place; its title fades out as that one comes up
-    // (`packages/app/src/home/scroll.ts`: `fadeEnd = stickyTop + 16` over 16, opencode#64665).
-    let mut row_idx = 0usize;
-    let mut li_buf = [0u8; 96];
-    let mut row_of = |ses: &SessionInfo, mb: f32| {
-        let index = row_idx;
-        row_idx += 1;
-        let li_key_cow = row::stack_prefixed_key(b"li-", &ses.id, &mut li_buf);
-        let li_key: &str = &li_key_cow;
-        col()
-            .key(li_key)
-            .role("listitem")
-            .w_full()
-            .child(row::list_row(s, p, ses, &snap, &nav_ids, nav_ids_ver, index, show_project, labels_w, tier, mb))
-    };
-    let (mut first_stop, mut last_stop): (Option<row::StopRef<'_>>, Option<row::StopRef<'_>>) = (None, None);
-    let mut note_stop = |stop| {
-        if first_stop.is_none() {
-            first_stop = Some(stop);
+    if tier == Tier::Narrow {
+        // Below `md` the sessions group by project under collapsible headers (`narrow.rs`) instead
+        // of by day.
+        list = narrow::projects(s, p, list, &groups, open, &snap, labels_w);
+    } else {
+        let (nav_ids, nav_ids_ver) = row::cached_nav_ids(&groups, open);
+        // Headers and rows are siblings, as Desktop's are, so a stuck header stays until the next
+        // one, drawn over it, takes its place; its title fades out as that one comes up
+        // (`packages/app/src/home/scroll.ts`: `fadeEnd = stickyTop + 16` over 16, opencode#64665).
+        let mut row_idx = 0usize;
+        let mut li_buf = [0u8; 96];
+        let mut row_of = |ses: &SessionInfo, mb: f32| {
+            let index = row_idx;
+            row_idx += 1;
+            let li_key_cow = row::stack_prefixed_key(b"li-", &ses.id, &mut li_buf);
+            let li_key: &str = &li_key_cow;
+            col()
+                .key(li_key)
+                .role("listitem")
+                .w_full()
+                .child(row::list_row(s, p, ses, &snap, &nav_ids, nav_ids_ver, index, show_project, labels_w, tier, mb))
+        };
+        let (mut first_stop, mut last_stop): (Option<row::StopRef<'_>>, Option<row::StopRef<'_>>) = (None, None);
+        let mut note_stop = |stop| {
+            if first_stop.is_none() {
+                first_stop = Some(stop);
+            }
+            last_stop = Some(stop);
+        };
+        for (n, group) in groups.iter().enumerate() {
+            let title = group.title;
+            // `sticky h-7 ps-1.5 md:ps-3`, the label `text-muted [font-weight:440]`.
+            let mut head = with_prefixed_key("h-", title, |k| row().key(k)).w_full().h(28.0).pl(tier.pick(6.0, 12.0)).center_y()
+                .fill(p.bg_base).sticky_top(tier.header_top()).stuck_fade(16.0, 16.0).child(text(title).font(HOME).color(p.muted));
+            if n == 0 {
+                // Only the first header carries `.home-session-group-header::before` and `::after`
+                // (`packages/app/src/home/sessions/view.tsx` `elevated={index === 0}`,
+                // `index.css:208-245`): a 12 pt cover above and 16 pt eased gradient below. It stays
+                // stuck behind later headers while rising headers keep clear of the fading title.
+                head = head
+                    .child(el().key("cover").absolute(0.0, -12.0).w_full().h(12.0).fill(p.bg_base))
+                    .child(el().key("shade").absolute(0.0, 28.0).w_full().h(16.0).linear_gradient(std::f32::consts::PI, session_view::style::eased_fade(p.bg_base)));
+            }
+            // `gap-px pt-2 md:pt-4`, `mb-6` but the last. Rows are the list's own children, so one
+            // that changes day glides to its new group rather than leaving one and entering another.
+            list = list.child(head).child(with_prefixed_key("pad-", title, |k| el().key(k)).w_full().h(tier.pick(8.0, 16.0)));
+            for ses in &group.rows {
+                note_stop(row::StopRef::Row(ses.id.as_str()));
+                list = list.child(row_of(ses, 1.0));
+            }
+            for f in &group.folds {
+                note_stop(row::StopRef::Fold(title, f.name));
+                let folded = if open {
+                    f.sessions
+                        .iter()
+                        .map(|ses| {
+                            note_stop(row::StopRef::Row(ses.id.as_str()));
+                            row_of(ses, 0.0)
+                        })
+                        .collect()
+                } else {
+                    vec![]
+                };
+                list = list.child(fold::view(p, title, f, open, folded, tier).role("listitem").mb(1.0));
+            }
+            if n + 1 < count {
+                list = list.child(with_prefixed_key("end-", title, |k| el().key(k)).w_full().h(23.0));
+            }
         }
-        last_stop = Some(stop);
-    };
-    for (n, group) in groups.iter().enumerate() {
-        let title = group.title;
-        // `sticky h-7 ps-1.5 md:ps-3`, the label `text-muted [font-weight:440]`.
-        let mut head = with_prefixed_key("h-", title, |k| row().key(k)).w_full().h(28.0).pl(tier.pick(6.0, 12.0)).center_y()
-            .fill(p.bg_base).sticky_top(tier.header_top()).stuck_fade(16.0, 16.0).child(text(title).font(HOME).color(p.muted));
-        if n == 0 {
-            // Only the first header carries `.home-session-group-header::before` and `::after`
-            // (`packages/app/src/home/sessions/view.tsx` `elevated={index === 0}`,
-            // `index.css:208-245`): a 12 pt cover above and 16 pt eased gradient below. It stays
-            // stuck behind later headers while rising headers keep clear of the fading title.
-            head = head
-                .child(el().key("cover").absolute(0.0, -12.0).w_full().h(12.0).fill(p.bg_base))
-                .child(el().key("shade").absolute(0.0, 28.0).w_full().h(16.0).linear_gradient(std::f32::consts::PI, session_view::style::eased_fade(p.bg_base)));
+        if let (Some(first), Some(last)) = (first_stop, last_stop) {
+            let (first, last) = (first.into_key(), last.into_key());
+            list = list.on_key(move |s: &mut App, ev, tx: &mut Tx| handle_groups_key(s, ev, tx, &first, &last));
         }
-        // `gap-px pt-2 md:pt-4`, `mb-6` but the last. Rows are the list's own children, so one
-        // that changes day glides to its new group rather than leaving one and entering another.
-        list = list.child(head).child(with_prefixed_key("pad-", title, |k| el().key(k)).w_full().h(tier.pick(8.0, 16.0)));
-        for ses in &group.rows {
-            note_stop(row::StopRef::Row(ses.id.as_str()));
-            list = list.child(row_of(ses, 1.0));
-        }
-        for f in &group.folds {
-            note_stop(row::StopRef::Fold(title, f.name));
-            let folded = if open {
-                f.sessions
-                    .iter()
-                    .map(|ses| {
-                        note_stop(row::StopRef::Row(ses.id.as_str()));
-                        row_of(ses, 0.0)
-                    })
-                    .collect()
-            } else {
-                vec![]
-            };
-            list = list.child(fold::view(p, title, f, open, folded, tier).role("listitem").mb(1.0));
-        }
-        if n + 1 < count {
-            list = list.child(with_prefixed_key("end-", title, |k| el().key(k)).w_full().h(23.0));
-        }
-    }
-    if let (Some(first), Some(last)) = (first_stop, last_stop) {
-        let (first, last) = (first.into_key(), last.into_key());
-        list = list.on_key(move |s: &mut App, ev, tx: &mut Tx| handle_groups_key(s, ev, tx, &first, &last));
     }
     let filtering = s.settings.home_search() && !s.search.text.trim().is_empty();
     let project_loading = selected.is_some() && {

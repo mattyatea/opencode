@@ -66,6 +66,23 @@ impl AttachmentsHost for App {
         self.suggest_edited();
     }
 
+    fn restore_paste(&mut self, server: &opencode_kit::servers::ServerKey, draft: Option<&str>, text: &str) {
+        let redirected = draft.and_then(|k| crate::restore::resolve_promoted_draft(self, server, k));
+        let target = redirected.as_deref().or(draft);
+        if crate::servers::runtime::same_peer_key(crate::servers::runtime::active(self), server)
+            && crate::restore::draft_key(&self.route).as_deref() == target
+        {
+            self.composer.paste(text);
+            self.composer.mark_edited();
+            self.suggest_edited();
+            return;
+        }
+        // Preserve the original bytes on the owning draft if the user switched tabs.
+        App::land_inline(self, server, target, opencode_kit::model::Attachment {
+            name: "paste.txt".into(), mime: "text/plain".into(), bytes: text.as_bytes().into(), media: None,
+        });
+    }
+
     fn on_attachment_added(&mut self) {
         self.kernel.slots.get_mut(&crate::mentions::MENTIONS).invalidate_cache();
     }

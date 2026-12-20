@@ -122,7 +122,9 @@ pub fn upload_clipboard(host: &mut dyn AttachmentsHost, name: String, mime: &str
         return;
     };
     host.on_draft_edited();
-    upload(host, server, name, mime.to_owned(), bytes.len() as u64, UploadSource::Clipboard(bytes));
+    let size = bytes.len() as u64;
+    let source = if mime == "text/plain" { UploadSource::Text(bytes) } else { UploadSource::Clipboard(bytes) };
+    upload(host, server, name, mime.to_owned(), size, source);
 }
 
 /// A picker change can leave native audio in a draft whose new model cannot read it.
@@ -151,6 +153,7 @@ pub fn stage_incompatible_audio(host: &mut dyn AttachmentsHost) -> bool {
 pub(super) enum UploadSource {
     File(PathBuf),
     Clipboard(Vec<u8>),
+    Text(Vec<u8>),
     Inline(Arc<[u8]>),
     Handle {
         handle: rune::FileHandle,
@@ -271,7 +274,7 @@ pub(super) async fn execute_upload(
             Ok(mut file) => send_body(server, &tag, directory, &name, attempt, &stop, out.clone(), wake.clone(), &mut file, size).await,
             Err(e) => Err(UploadError::failed(format!("{name}: {e}"))),
         },
-        UploadSource::Clipboard(bytes) => {
+        UploadSource::Clipboard(bytes) | UploadSource::Text(bytes) => {
             send_body(server, &tag, directory, &name, attempt, &stop, out.clone(), wake.clone(), &mut bytes.as_slice(), size).await
         }
         UploadSource::Inline(bytes) => {
@@ -549,6 +552,7 @@ fn upload_effects(
     // Timeouts emit Abort right before Reject for the same attempt; remember whether each
     // aborted run belonged to the active draft so Reject does not lose its scope once removed.
     let mut aborted_same_draft: Vec<(Attempt, bool)> = Vec::new();
+    let mut timed_out = None;
     for effect in effects {
         match effect {
             uploads::Effect::Run(_) => {}
@@ -560,6 +564,9 @@ fn upload_effects(
                     aborted_same_draft.push((attempt, same_draft));
                     run.stop.store(true, Ordering::Relaxed);
                     opencode_kit::client::Server::abort_upload(&run.tag);
+                    if matches!(&*run.source, UploadSource::Text(_)) {
+                        timed_out = Some((attempt, run));
+                    }
                 }
             }
             uploads::Effect::Resolve(attempt) => {
@@ -585,8 +592,15 @@ fn upload_effects(
                 }
             }
             uploads::Effect::Reject(attempt, why) => {
-                let run = host.attach_mut().runner.runs.remove(&attempt);
+                let run = host.attach_mut().runner.runs.remove(&attempt)
+                    .or_else(|| timed_out.take().filter(|(a, _)| *a == attempt).map(|(_, run)| run));
                 let same_draft = take_same_draft(host, attempt, run.as_ref(), &mut aborted_same_draft);
+                if let Some(run) = &run
+                    && let UploadSource::Text(bytes) = &*run.source
+                    && let Ok(text) = std::str::from_utf8(bytes)
+                {
+                    host.restore_paste(&run.server, run.draft.as_deref(), text);
+                }
                 let failed = match done.take() {
                     Some(Err(Some(f))) => Some(f),
                     _ => None,

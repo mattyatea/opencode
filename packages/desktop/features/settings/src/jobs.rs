@@ -34,6 +34,7 @@ pub enum SettingsJob {
 /// Off-thread server work executed by [`execute_request`].
 #[derive(Clone, Debug)]
 pub enum SettingsRequest {
+    DictationCatalog(Option<Box<Server>>),
     LoadExtensions {
         server: ServerKey,
         active_dir: Option<String>,
@@ -179,6 +180,7 @@ pub enum McpAppsSaveError {
 
 #[derive(Clone, Debug)]
 pub enum SettingsReply {
+    DictationCatalog(crate::DictationCatalog),
     ExtensionsLoaded {
         server: ServerKey,
         plugins: Result<Vec<PluginInfo>, ()>,
@@ -354,6 +356,7 @@ pub async fn execute_request(srv: &Server, request: SettingsRequest) -> Settings
             let sources = load_console_sources(srv, active_dir.as_deref(), default_dir.as_deref()).await;
             SettingsReply::ExtensionsLoaded { server, plugins, skills, sources }
         }
+        SettingsRequest::DictationCatalog(own) => SettingsReply::DictationCatalog(crate::dictation::catalog(own.as_deref(), srv).await),
         SettingsRequest::ReloadPlugins { server } => {
             SettingsReply::PluginsReloaded { server, plugins: load_plugins(srv, None).await }
         }
@@ -579,6 +582,7 @@ fn apply_plugins_list(host: &mut dyn SettingsHost, plugins: Result<Vec<PluginInf
 /// Applies a completed [`SettingsReply`] back onto `host` on the UI thread.
 pub fn apply_reply(host: &mut dyn SettingsHost, reply: SettingsReply, tx: &mut Tx) {
     match reply {
+        SettingsReply::DictationCatalog(items) => host.settings_pages_mut().dictation_catalog = items,
         SettingsReply::ExtensionsLoaded { server, plugins, skills, sources } => {
             if !check_extensions_server(host, &server, tx) {
                 return;

@@ -1,6 +1,6 @@
 //! Apply picker choices and persist the session or draft selection.
 
-use super::{PickerHost, ops};
+use super::{ModelEdit, ModelPick, PickerHost, ops};
 use crate::{Choice, Effort, Kind, Selection, same_model};
 
 #[inline]
@@ -31,17 +31,22 @@ fn apply_ops(host: &mut dyn ops::HostOps, kind: Kind, key: &str) -> bool {
             // whole catalog `Model` (name, variants, key).
             m.id().clone_into(&mut selected.model.id);
             m.provider().clone_into(&mut selected.model.provider);
-            pk.prefs.picked(&std_key);
             let staged = pk.staged.get(key).cloned();
+            let edit = if staged.is_some() { ModelEdit::Variant } else { ModelEdit::Recent };
             match staged {
                 Some(staged) => {
-                    pk.prefs.set_variant(&std_key, &staged);
                     selected.model.variant = staged;
                     selected.effort = Effort::Chosen;
                 }
                 None if same => {}
                 None => selected.effort = Effort::Inherited,
             }
+            if !draft && selected.effort == Effort::Inherited {
+                selected = pk.resolve_selection(selected);
+                selected.effort = Effort::Chosen;
+            }
+            host.pick_model(ModelPick { selected, key: std_key, edit });
+            return true;
         }
         Kind::Agent => {
             // Picking the agent already shown changes nothing (`selection-machine.ts`

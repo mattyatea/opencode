@@ -43,9 +43,13 @@ pub(super) fn finish(
                     Status::Approval | Status::Question => {}
                 }
             }
-            // A collapsed section keeps only the selected row, except the Running tray, which folds
-            // away entirely.
+            // Keep the orchestrator reachable when a selected task is in a folded project.
             let keep_selected = item.kind != super::SectionKind::Working;
+            let orchestrator = selected_key.filter(|_| collapsed && keep_selected).and_then(|key| {
+                let at = entries.iter().position(|e| &*input.sessions[e.idx].key == key)?;
+                if entries[at].depth == 0 || !input.sessions[entries[at].idx].task { return None; }
+                entries[..at].iter().rev().find(|e| e.depth == 0).map(|e| e.idx)
+            });
             let mut rows = Vec::with_capacity(if collapsed { 1 } else { entries.len() });
             let mut hidden_mark = None;
             let mut hidden_sessions: Vec<(ServerKey, SharedStr)> = Vec::new();
@@ -55,7 +59,8 @@ pub(super) fn finish(
                     rows.push(make_session_row(e));
                     continue;
                 }
-                if keep_selected && selected_key == Some(ses.key.as_ref()) {
+                if keep_selected && (selected_key == Some(ses.key.as_ref()) || orchestrator == Some(e.idx)) {
+                    if orchestrator.is_some() && ses.task { e.depth = 1; }
                     e.subagents = None;
                     e.more.clear();
                     rows.push(make_session_row(e));

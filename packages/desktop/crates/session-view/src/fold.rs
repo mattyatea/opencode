@@ -528,6 +528,11 @@ impl Footer {
 /// `quotes`: the bubble holds quote cards. `surface`: the bubble's composited opaque background.
 #[allow(clippy::too_many_arguments)]
 pub fn view<S: TimelineHost>(s: &S, p: &Pal, session: &str, id: &str, shown: &str, words: El, fold: Fold, quotes: bool, surface: Color, bottom_pad: f32) -> (El, bool) {
+    view_in(s, p, session, "u-", id, shown, words, fold, quotes, surface, bottom_pad)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn view_in<S: TimelineHost>(s: &S, p: &Pal, session: &str, prefix: &'static str, id: &str, shown: &str, words: El, fold: Fold, quotes: bool, surface: Color, bottom_pad: f32) -> (El, bool) {
     if !s.fold_user_messages() {
         return (words, false);
     }
@@ -583,7 +588,7 @@ pub fn view<S: TimelineHost>(s: &S, p: &Pal, session: &str, id: &str, shown: &st
         .pb(bottom_pad)
         .wheel_passes_below()
         .child(backing(surface).key("fold-backing").pin(Some(0.0), Some(-OVERLAP), Some(0.0), Some(0.0)))
-        .child(toggle::<S>(p, session, id, open));
+        .child(toggle::<S>(p, session, prefix, id, open));
     let mut body = col();
     if open || shutting {
         let footer = crate::jump::footer(s, session);
@@ -636,7 +641,7 @@ fn veil(surface: Color, height: f32, above: f32) -> El {
         .linear_gradient(std::f32::consts::PI, smooth_down(surface))
 }
 
-fn toggle<S: TimelineHost>(p: &Pal, session: &str, id: &str, open: bool) -> El {
+fn toggle<S: TimelineHost>(p: &Pal, session: &str, prefix: &'static str, id: &str, open: bool) -> El {
     let session = session.to_owned();
     let id = id.to_owned();
     let more = opencode_i18n::t!("ui.message.readMore");
@@ -663,7 +668,7 @@ fn toggle<S: TimelineHost>(p: &Pal, session: &str, id: &str, open: bool) -> El {
         .hover_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
         // The label and the chevron flip in the press's frame.
         .instant_changes()
-        .on_press(move |s: &mut S, tx: &mut Tx| press(s, &session, &id, tx))
+        .on_press(move |s: &mut S, tx: &mut Tx| press_in(s, &session, prefix, &id, tx))
         .child(text(label).font(UI_MED).min_w(label_w).color(p.muted).group_color(p.text))
         .child(icon(&ic::CHEVRON_DOWN, 16.0).color(p.icon_muted).icon_rotation(if open { std::f32::consts::PI } else { 0.0 }).motion(rune::Spring::NONE))
 }
@@ -672,8 +677,13 @@ fn toggle<S: TimelineHost>(p: &Pal, session: &str, id: &str, open: bool) -> El {
 /// here keeps scrolling from rebuilding an otherwise unchanged prompt.
 #[inline]
 pub fn press<S: TimelineHost>(s: &mut S, session: &str, id: &str, tx: &mut Tx) {
-    let past = s.expanded().contains(&key(id)) && viewport::row_past_top(&s.ends().recall, session, id);
-    flip(s, id, past, tx);
+    press_in(s, session, "u-", id, tx);
+}
+
+fn press_in<S: TimelineHost>(s: &mut S, session: &str, prefix: &str, id: &str, tx: &mut Tx) {
+    let row = format!("{prefix}{id}");
+    let past = s.expanded().contains(&key(id)) && viewport::row_past_top(&s.ends().recall, session, &row);
+    flip_in(s, row, id, past, tx);
 }
 
 /// Opens or closes prompt `id`'s fold on the fold's spring (`Timeline disclosures`); what holds
@@ -682,8 +692,11 @@ pub fn press<S: TimelineHost>(s: &mut S, session: &str, id: &str, tx: &mut Tx) {
 /// follow state goes through `disclosure::anchor` (and `disclosure::anchor_grow` when opening at
 /// the pinned end so the prompt's first line stays put).
 pub fn flip<S: TimelineHost>(s: &mut S, id: &str, past: bool, tx: &mut Tx) {
+    flip_in(s, format!("u-{id}"), id, past, tx);
+}
+
+fn flip_in<S: TimelineHost>(s: &mut S, row: String, id: &str, past: bool, tx: &mut Tx) {
     let k = key(id);
-    let row = format!("u-{id}");
     // Rune matches a contiguous keyed suffix, skipping only unkeyed layout boxes.
     let header = if s.expanded().contains(&k) && past { format!("{row}/bubble/fold-band/fold-toggle") } else { row.clone() };
     let opening = crate::disclosure::press_fold(s, tx, &k, &row, &header, 0.0);

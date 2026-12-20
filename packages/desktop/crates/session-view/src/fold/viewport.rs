@@ -144,12 +144,12 @@ pub(super) fn place<'a>(
     move |_| Fold { viewport }
 }
 
-/// Whether user prompt row `u-{id}` was drawn above the top edge of `session`'s viewport.
+/// Whether the bubble's row was drawn above the top edge of `session`'s viewport.
 #[inline(never)]
-pub(super) fn row_past_top(recall: &Recall, session: &str, id: &str) -> bool {
+pub(super) fn row_past_top(recall: &Recall, session: &str, row: &str) -> bool {
     let marks = recall.marks(session);
     marks
         .view_drawn_rect()
-        .zip(with_prefixed_key("u-", id, |row| marks.row_drawn_rect(row)))
+        .zip(marks.row_drawn_rect(row))
         .is_some_and(|(view, row)| row[1] < view[1] - 0.5)
 }

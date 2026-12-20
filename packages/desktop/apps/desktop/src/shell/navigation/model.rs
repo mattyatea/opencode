@@ -125,6 +125,7 @@ pub struct NavSession {
     pub server: ServerKey,
     pub id: SharedStr,
     pub parent_id: OptParentId,
+    pub task: bool,
     pub title: Box<str>,
     pub directory: InternedDir,
     pub project_id: Option<Rc<str>>,
@@ -150,6 +151,7 @@ impl Clone for NavSession {
             server: self.server.clone(),
             id: self.id.clone(),
             parent_id: self.parent_id.clone(),
+            task: self.task,
             title: self.title.clone(),
             directory: self.directory.share(),
             project_id: self.project_id.clone(),
@@ -413,7 +415,7 @@ impl SessionRow {
     /// Whether this row supports archive/restore actions: root sessions always do; subagents only
     /// when locally hidden (never archived independently of their root).
     pub fn can_archive(&self) -> bool {
-        if self.session.parent_id.is_none() {
+        if self.session.parent_id.is_none() || self.session.task {
             return true;
         }
         self.archived

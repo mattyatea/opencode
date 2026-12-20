@@ -114,6 +114,35 @@ pub fn parse_transcription_result(v: &Value) -> TranscriptionResult {
 }
 
 impl Server {
+    /// Prefer this device for both settings and recordings, including in a remote workspace.
+    pub async fn dictation_target<'a>(own: Option<&'a Server>, session: Option<&'a Server>) -> Option<&'a Server> {
+        let fallback = session.filter(|s| own.is_none_or(|local| local.base != s.base));
+        for server in own.into_iter().chain(fallback) {
+            if server.get("/api/experimental/dictation/status").await.is_ok_and(|v| v["data"]["available"] == true) {
+                return Some(server);
+            }
+        }
+        None
+    }
+
+    /// The first prepare can download model weights; the ordinary write deadline is too short.
+    pub async fn prepare_dictation(&self) -> Result<(), WireError> {
+        self.write_within("POST", "/api/experimental/dictation/prepare", None, Duration::from_secs(600)).await?;
+        Ok(())
+    }
+
+    pub async fn transcribe_dictation(
+        &self, session: &str, pcm: Vec<i16>, language: &str, finish: bool,
+    ) -> Result<Value, WireError> {
+        let bytes: Vec<u8> = pcm.into_iter().flat_map(i16::to_le_bytes).collect();
+        let mut body = json!({ "session": session, "audio": STANDARD.encode(bytes), "final": finish });
+        if language != "auto" {
+            body["language"] = json!(language);
+        }
+        let mut reply = self.write_within("POST", "/api/experimental/dictation/transcribe", Some(body), TRANSCRIPTION_TIMEOUT).await?;
+        Ok(reply["data"].take())
+    }
+
     /// Lists enabled transcription models (`GET /api/model?types=transcription`).
     pub async fn list_transcription_models(&self, directory: Option<&str>) -> Result<Vec<TranscriptionModel>, WireError> {
         let path = with_location_query("/api/model?types=transcription", directory);

@@ -159,7 +159,8 @@ fn hash_notice_spec(
     let along_k = opt_msg_key(t, alongside)?;
     let from_k = opt_msg_key(t, from)?;
     match &n.kind {
-        NoticeKind::Finished(_)
+        NoticeKind::Task { .. }
+        | NoticeKind::Finished(_)
         | NoticeKind::Job {
             script: Some(_), ..
         } => return None,

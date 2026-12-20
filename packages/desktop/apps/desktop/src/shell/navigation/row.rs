@@ -170,7 +170,7 @@ const TOGGLE_SIZE: f32 = 20.0;
 
 fn subagent_toggle(p: &Pal, sr: &SessionRow, view: SubagentView) -> El {
     let key = sr.session.key.clone();
-    let name = t!("navigation.setting.subagents.title");
+    let name = if sr.session.title.is_empty() { t!("navigation.setting.subagents.title") } else { &sr.session.title };
     let label = if view.folded() { t!("navigation.section.expand", name = name) } else { t!("navigation.section.collapse", name = name) };
     el().key(format!("nav-sub-toggle-{}", sr.uid()))
         .role("button")

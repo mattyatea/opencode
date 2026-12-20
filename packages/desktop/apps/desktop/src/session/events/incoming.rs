@@ -176,6 +176,7 @@ fn react_heard(s: &mut App, h: &crate::events::Heard, motion_wanted: bool, need_
 fn message(s: &mut App, m: Incoming, tx: &mut Tx) -> bool {
     match m {
         Incoming::Reconnected => {
+            crate::model_prefs::refresh(s);
             tx.animated();
             if let crate::Source::Live { server, .. } = Tracked::untracked(&s.source) {
                 server.invalidate_inflight_gets();
@@ -347,6 +348,7 @@ pub(crate) fn reply(s: &mut App, m: Incoming, tx: &mut Tx) -> bool {
                         || old.project != info.project
                         || old.revert() != info.revert()
                         || old.fork_source() != info.fork_source()
+                        || old.task_parent() != info.task_parent()
                         || old.outcome_str() != info.outcome_str()
                         || old.archived() != info.archived()
                         || old.browser != info.browser
@@ -451,6 +453,7 @@ pub(crate) fn reply(s: &mut App, m: Incoming, tx: &mut Tx) -> bool {
                 || shown_here
                 || (cost_changed && s.shows_session_usage(&sid));
         }
+        Incoming::TaskTree(list) => return s.merge_task_tree(list) || link_changed,
         Incoming::Children { parent, sessions } => {
             let changed = crate::shell::navigation::subagents::note(s, &parent, !sessions.is_empty());
             let listed = s.children_listed(sessions);

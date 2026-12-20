@@ -184,6 +184,7 @@ map_visitor!('de, WireCursor, WireCursor(None), |map| {
 struct SessionFields {
     id: SharedStr,
     parent: OptParentId,
+    task_parent: OptParentId,
     project: OptInternedStr,
     title: Box<str>,
     location: WireLocation,
@@ -203,6 +204,7 @@ impl Default for SessionFields {
         Self {
             id: SharedStr::default(),
             parent: OptParentId::NONE,
+            task_parent: OptParentId::NONE,
             project: OptInternedStr::EMPTY,
             title: Box::default(),
             location: WireLocation::default(),
@@ -230,6 +232,9 @@ impl SessionFields {
             }
             "parentID" => {
                 self.parent = intern_parent_opt(map.next_value::<Atom<'de>>()?.as_str());
+            }
+            "experimental" => {
+                self.task_parent = intern_parent_opt(map.next_value::<serde_json::Value>()?["taskParentID"].as_str());
             }
             "projectID" => {
                 self.project = map
@@ -302,6 +307,7 @@ impl SessionFields {
             browser: self.browser,
         };
         info.set_workspace_id(self.location.1);
+        info.set_task_parent(self.task_parent);
         info
     }
 }

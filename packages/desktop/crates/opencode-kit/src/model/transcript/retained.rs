@@ -208,6 +208,7 @@ fn notice_heap_bytes(n: &Notice) -> usize {
             .saturating_add(description.capacity())
             .saturating_add(body.as_deref().map_or(0, str::len)),
         NoticeKind::Text(t) => t.capacity(),
+        NoticeKind::Task { sender, session, body } => sender.len() + session.len() + body.len(),
     };
     n.id.capacity().saturating_add(body)
 }

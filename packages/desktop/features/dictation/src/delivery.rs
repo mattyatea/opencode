@@ -50,8 +50,11 @@ fn insert(c: &mut TextEdit, words: &str) -> bool {
     let (start, end) = (c.anchor.min(c.focus), c.anchor.max(c.focus));
     let start = c.text.floor_char_boundary(start.min(c.text.len()));
     let end = c.text.floor_char_boundary(end.max(start).min(c.text.len()));
-    let before = c.text[..start].chars().next_back().is_some_and(|ch| !ch.is_whitespace());
-    let after = c.text.get(end..).and_then(|t| t.chars().next()).is_some_and(|ch| !ch.is_whitespace());
+    // Match the fork's withTranscript: Japanese text joins directly at either edge.
+    let before = words.as_bytes().first().is_some_and(u8::is_ascii_graphic)
+        && c.text.as_bytes()[..start].last().is_some_and(u8::is_ascii_graphic);
+    let after = words.as_bytes().last().is_some_and(u8::is_ascii_graphic)
+        && c.text.as_bytes().get(end).is_some_and(u8::is_ascii_graphic);
     let mut put = String::new();
     if before {
         put.push(' ');

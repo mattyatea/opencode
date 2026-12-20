@@ -30,7 +30,7 @@ fn toolbar_button(host: &dyn DictationHost, p: &Pal) -> Option<(El, bool)> {
     let backend = resolve_backend(host);
     // The first toolbar starts the presence watcher so the mic stays hidden without Hex.
     // Its waker comes with the window's first frame (`on_ready`).
-    if !d.watching.get()
+    if !matches!(backend, crate::Backend::Mlx) && !d.watching.get()
         && let Some(wake) = host.dictation_waker()
     {
         backend.watch(Some(&wake));
@@ -98,7 +98,23 @@ pub fn toolbar<H: DictationHost + 'static>(host: &H, p: &Pal) -> Option<El> {
         b = b.hover(p.hover).press(p.pressed).on_press(|s: &mut H, tx: &mut Tx| toggle(s, tx));
     }
     // Its slot rides the composer's edge on the panel's spring; the button's own swap lands at once.
-    Some(el().key("mic-slot").size(28.0, 28.0).transition(Transition::none()).child(b))
+    let mic = el().key("mic-slot").size(28.0, 28.0).transition(Transition::none()).child(b);
+    if host.cleanup_button() && host.dictation().recording() {
+        let label = opencode_i18n::t!("composer.dictation.cleanup");
+        let clean = el().key("dictation-cleanup").role("button").label_static(label).help(label)
+            .size(28.0, 28.0).center().radius(6.0).hover(p.hover).press(p.pressed)
+            .preserve_focus_on_press(true).focus_inset(p)
+            .child(text("✦").font(UI_SMALL).color(p.text))
+            .on_press(|s: &mut H, tx: &mut Tx| {
+                if !crate::cancel_stale(s) && s.dictation().recording() {
+                    let now = tx.clock();
+                    crate::run_with_cleanup(s, crate::Event::Stop { now }, true);
+                    crate::sync_wake(s.dictation(), now, tx);
+                }
+            });
+        return Some(row().gap(4.0).child(clean).child(mic));
+    }
+    Some(mic)
 }
 
 /// Dictation preparation and failures float above the mic without changing the composer height.

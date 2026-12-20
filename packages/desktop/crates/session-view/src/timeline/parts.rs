@@ -202,6 +202,35 @@ pub fn user_bubble<S: TimelineHost>(
     position: PromptPosition,
     quotes: Option<El>,
 ) -> El {
+    bubble(s, p, session, id, body, place, glow, position, quotes, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn task_bubble<S: TimelineHost>(
+    s: &S, p: &Pal, session: &str, id: &str, body: &str, sender: &str, from: &str,
+) -> El {
+    let label = opencode_i18n::t!("ui.sessionTimeline.taskMessage.sender", title = sender);
+    let mut header = text(label.clone()).key("sender").font(crate::style::UI_MED)
+        .color(p.muted).truncate_fade().min_w(0.0).mb(4.0);
+    if !from.is_empty() && s.can_open_session() {
+        let target = from.to_owned();
+        header = header.role("link").label(label).help(crate::user_parts::session_tip(from, Some(sender)))
+            .radius(4.0).hover(p.hover).focus_default(p)
+            .on_press(move |s: &mut S, tx: &mut Tx| {
+                tx.instant();
+                s.open_session(&target, tx);
+            });
+    }
+    let place = Place { above: false, below: false, top: 0.0, fold: Fold { viewport: 0.0 } };
+    bubble(s, p, session, id, body, place, 0.0, PromptPosition::Delivered, None, Some(header))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn bubble<S: TimelineHost>(
+    s: &S, p: &Pal, session: &str, id: &str, body: &str, place: Place, glow: f32,
+    position: PromptPosition, quotes: Option<El>, sender: Option<El>,
+) -> El {
+    let correspondence = sender.is_some();
     let pending = position != PromptPosition::Delivered;
     let Place {
         above,
@@ -290,10 +319,11 @@ pub fn user_bubble<S: TimelineHost>(
     } else {
         words
     };
-    let (words, folded) = crate::fold::view(
+    let (words, folded) = crate::fold::view_in(
         s,
         p,
         session,
+        if correspondence { "n-" } else { "u-" },
         id,
         fold_src,
         words,
@@ -309,7 +339,7 @@ pub fn user_bubble<S: TimelineHost>(
             .get_prefixed(crate::fold::KEY_PREFIX, id)
             .is_some();
     let face = ui::build_bubble_face(
-        chrome.bubble,
+        chrome.bubble.children(sender),
         words,
         quotes,
         ui::BubbleFinish {
@@ -324,6 +354,10 @@ pub fn user_bubble<S: TimelineHost>(
             moving_fold,
         },
     );
+    let definite_width = scan.is_active() && scan.has_block();
+    if correspondence {
+        return ui::wrap_bubble_row(face, None, None, over, moving_fold, definite_width);
+    }
     // A right-click anywhere on the bubble opens its menu (when it was sent, Copy, Fork, Revert),
     // at the pointer.
     let face = crate::images::menu::on_message::<S>(face, session, id);
@@ -332,7 +366,6 @@ pub fn user_bubble<S: TimelineHost>(
     } else {
         s.user_status(p, id)
     };
-    let definite_width = scan.is_active() && scan.has_block();
     if pending {
         return ui::wrap_bubble_row(face, status, None, over, moving_fold, definite_width);
     }

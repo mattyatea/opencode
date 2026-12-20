@@ -229,7 +229,11 @@ fn build_general_section<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) 
             rows.push(terminal_mark_row(p, shell, control));
         }
     }
-    general_section_frame(s, p, rows)
+    let general = general_section_frame(s, p, rows);
+    if cfg!(target_arch = "wasm32") {
+        return general;
+    }
+    col().w_full().gap(32.0).child(general).child(crate::dictation::section(s, p))
 }
 
 #[inline(never)]

@@ -125,6 +125,7 @@ browser-extensions = { path = "../../crates/browser-extensions" }
 browser-pane = { path = "../../crates/browser-pane" }
 # Random ids and passwords for plugins (System:RandomId, the askpass token).
 getrandom = "0.4"
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
 hex-client = { path = "../../crates/hex-client" }
 jpeg-encoder = { version = "0.6", default-features = false, features = ["std"] }
 opencode-feature-dictation = { path = "../../features/dictation" }

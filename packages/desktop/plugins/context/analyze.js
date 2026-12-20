@@ -295,6 +295,7 @@ function finalizeSnapshot(o, win, limit, prevSnap) {
     const buckets = [];
     for (const b of o.rawBuckets) {
         if (!b || b.estTok <= 0) continue;
+        b.items.sort((a, b) => b.tokens - a.tokens);
         const disp = reconcile.kind === "mismatch" ? 0 : measured > 0 ? Math.round(b.estTok * scale) : b.estTok;
         const shareUsed = (measured > 0 && reconcile.kind !== "mismatch" ? disp : b.estTok) / usedDenom;
         buckets.push({ id: b.id, estTok: b.estTok, displayTok: disp, shareUsed, count: b.count, inTok: b.inTok, outTok: b.outTok, items: b.items });

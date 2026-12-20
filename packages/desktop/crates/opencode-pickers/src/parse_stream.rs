@@ -87,7 +87,7 @@ impl Pickers {
     pub fn load_config_str(&mut self, raw: &str) {
         let configured = parse_config_str(raw);
         let cat = &mut *self.catalog;
-        cat.configured = configured;
+        (cat.configured, cat.paste_files) = configured;
         cat.cache.active_config = 0;
     }
 }
@@ -243,33 +243,46 @@ impl<'de> de::Deserialize<'de> for WireConfigModel {
 }
 
 #[derive(Default)]
-struct WireConfigInfo(WireConfigModel);
-map_fields!('de, WireConfigInfo, |map, out| { "model" => out.0 = map.next_value::<WireConfigModel>()? });
-
-#[derive(Default)]
-struct WireConfigEntry { is_document: bool, info: WireConfigModel }
-map_fields!('de, WireConfigEntry, |map, out| {
-    "type" => out.is_document = map.next_value::<Atom<'de>>()?.as_str() == Some("document"),
-    "info" => out.info = map.next_value::<WireConfigInfo>()?.0,
+struct WireConfigExperimental { paste_files: bool }
+map_fields!('de, WireConfigExperimental, |map, out| {
+    "paste_files" => out.paste_files = map.next_value::<Atom<'de>>()?.as_bool().unwrap_or(false),
 });
 
-fn decode_config_seq<'de, A: SeqAccess<'de>>(seq: &mut A) -> Result<Option<ModelRef>, A::Error> {
-    let mut last = None;
+#[derive(Default)]
+struct WireConfigInfo { model: WireConfigModel, experimental: Option<WireConfigExperimental> }
+map_fields!('de, WireConfigInfo, |map, out| {
+    "model" => out.model = map.next_value::<WireConfigModel>()?,
+    "experimental" => out.experimental = map.next_value()?,
+});
+
+#[derive(Default)]
+struct WireConfigEntry { is_document: bool, info: WireConfigInfo }
+map_fields!('de, WireConfigEntry, |map, out| {
+    "type" => out.is_document = map.next_value::<Atom<'de>>()?.as_str() == Some("document"),
+    "info" => out.info = map.next_value()?,
+});
+
+type Config = (Option<ModelRef>, bool);
+
+fn decode_config_seq<'de, A: SeqAccess<'de>>(seq: &mut A) -> Result<Config, A::Error> {
+    let mut last = Config::default();
     while let Some(e) = seq.next_element::<WireConfigEntry>()? {
-        if e.is_document && let WireConfigModel::Present(m) = e.info { last = m; }
+        if !e.is_document { continue; }
+        if let WireConfigModel::Present(m) = e.info.model { last.0 = m; }
+        if let Some(exp) = e.info.experimental { last.1 = exp.paste_files; }
     }
     Ok(last)
 }
 
-struct WireConfigSeq(Option<ModelRef>);
-seq_visitor!('de, WireConfigSeq, WireConfigSeq(None), |seq| { Ok(WireConfigSeq(decode_config_seq(&mut seq)?)) });
+struct WireConfigSeq(Config);
+seq_visitor!('de, WireConfigSeq, WireConfigSeq(Config::default()), |seq| { Ok(WireConfigSeq(decode_config_seq(&mut seq)?)) });
 
 struct ConfigVisitor;
 impl<'de> Visitor<'de> for ConfigVisitor {
-    lenient_arms!(Option<ModelRef>, None);
+    lenient_arms!(Config, Config::default());
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> { decode_config_seq(&mut seq) }
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-        let mut last = None;
+        let mut last = Config::default();
         while let Some(k) = map.next_key::<KeyStr<'de>>()? {
             if &*k == "data" { last = map.next_value::<WireConfigSeq>()?.0; } else { map.next_value::<StrictIgnored>()?; }
         }
@@ -277,13 +290,12 @@ impl<'de> Visitor<'de> for ConfigVisitor {
     }
 }
 
-pub(super) fn parse_config_str(raw: &str) -> Option<ModelRef> {
-    decode_str(raw, ConfigVisitor, || None)
+pub(super) fn parse_config_str(raw: &str) -> Config {
+    decode_str(raw, ConfigVisitor, Config::default)
 }
 
-pub(super) fn parse_config_value(config: &Value) -> Option<ModelRef> {
-    let raw = serde_json::to_string(config).ok()?;
-    parse_config_str(&raw)
+pub(super) fn parse_config_value(config: &Value) -> Config {
+    serde_json::to_string(config).map_or_else(|_| Config::default(), |raw| parse_config_str(&raw))
 }
 
 // ── `/api/model` ─────────────────────────────────────────────────────────────────────────────────

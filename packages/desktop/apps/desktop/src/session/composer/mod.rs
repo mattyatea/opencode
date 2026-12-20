@@ -15,5 +15,7 @@ pub mod secrets;
 pub mod slash;
 pub mod suggestions;
 pub mod undo;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod voice;
 #[cfg(target_os = "windows")]
 pub(crate) mod win_clipboard;

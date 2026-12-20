@@ -596,12 +596,14 @@ pub fn notice_with<S: TimelineHost>(
     from: Option<&Notice>,
     run: crate::compaction::Run,
 ) -> El {
-    notice_in_row(s, p, &format!("n-{}", n.id), n, alongside, from, run)
+    notice_in_row(s, p, session_of(s), &format!("n-{}", n.id), n, alongside, from, run)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn notice_in_row<S: TimelineHost>(
     s: &S,
     p: &Pal,
+    session: &str,
     row_key: &str,
     n: &Notice,
     alongside: Option<&Notice>,
@@ -609,6 +611,7 @@ pub(crate) fn notice_in_row<S: TimelineHost>(
     run: crate::compaction::Run,
 ) -> El {
     match &n.kind {
+        NoticeKind::Task { sender, session: from, body } => crate::timeline::task_bubble(s, p, session, &n.id, body, sender, from),
         NoticeKind::Agent { .. } | NoticeKind::Model { .. } => switched_divider(s, p, n, alongside, from, run),
         NoticeKind::Moved { directory, .. } => {
             let words = row()
@@ -624,7 +627,7 @@ pub(crate) fn notice_in_row<S: TimelineHost>(
         // Background work reporting back is an event (`noticeEvent`): a subagent's a row of its
         // own, a shell's counted ("Finished 1 shell").
         NoticeKind::Finished(f) if f.subagent => match crate::activity::events::notice_event(n) {
-            Some(e) => crate::activity::event_row::subagent(s, p, session_of(s), &e),
+            Some(e) => crate::activity::event_row::subagent(s, p, session, &e),
             None => col(),
         },
         NoticeKind::Finished(_) => {
@@ -636,7 +639,7 @@ pub(crate) fn notice_in_row<S: TimelineHost>(
             crate::activity::event_row::view(
                 s,
                 p,
-                session_of(s),
+                session,
                 &key,
                 &events,
                 open,
@@ -647,9 +650,9 @@ pub(crate) fn notice_in_row<S: TimelineHost>(
         NoticeKind::Idle(_) => col(),
         NoticeKind::Instructions { .. } | NoticeKind::Restart | NoticeKind::Job { .. } | NoticeKind::Text(_) => {
             if s.timeline_tiles() {
-                crate::activity::notice_glyph::tile(s, p, session_of(s), n, row_key)
+                crate::activity::notice_glyph::tile(s, p, session, n, row_key)
             } else {
-                crate::activity::notice_glyph::classic(s, p, session_of(s), n, row_key)
+                crate::activity::notice_glyph::classic(s, p, session, n, row_key)
             }
         }
     }

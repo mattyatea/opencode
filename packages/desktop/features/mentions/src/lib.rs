@@ -136,6 +136,12 @@ pub trait MentionsHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback {
     fn is_session_live(&self, _id: &str) -> bool { false }
     /// Project ID associated with `dir`, if any.
     fn project_id_at(&self, _dir: &str) -> Option<String> { None }
+    /// Whether `session` belongs to project `project_id` for mention locality: a known
+    /// `session.project` ID is compared directly; otherwise the host's `projectForSession`
+    /// directory/worktree fallback decides.
+    fn session_in_project(&self, session: &SessionInfo, project_id: &str) -> bool {
+        session.project == project_id
+    }
     /// Display label for `session`'s project (defaults to directory basename).
     fn project_label(&self, session: &SessionInfo) -> String { opencode_kit::path::basename(&session.directory).to_owned() }
     /// Whether `id` is currently open in a session tab.

@@ -308,6 +308,10 @@ impl Server {
         self.get_json_within_with(path, SESSION_GET_TIMEOUT, SessionInfo::parse_sessions_bytes).await
     }
 
+    pub async fn fetch_task_tree(&self, session: &str) -> Result<Vec<SessionInfo>, WireError> {
+        self.fetch_sessions(&format!("/api/experimental/session/{}/tasks", encode_component(session))).await
+    }
+
     /// Reads one session (`GET /api/session/:id`), streaming raw UTF-8 JSON bytes directly into
     /// [`SessionInfo`] without building an intermediate `Value` DOM.
     pub async fn fetch_session(&self, id: &str) -> Result<SessionInfo, WireError> {

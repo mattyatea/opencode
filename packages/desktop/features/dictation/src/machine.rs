@@ -1,9 +1,8 @@
 //! Explicit dictation state machine (`Idle` → `Starting` → `Listening` → `Finishing` → `Ready` → `Idle`
 //! or `Failed`), matching the iOS composer dictation phases.
 
-use std::sync::mpsc::Sender;
-
-use hex_client::{Cmd, Heard, Presence, Problem};
+use hex_client::{Heard, Presence, Problem};
+use crate::worker::Control;
 use rune::machine::Attempt;
 
 use crate::watch::Backend;
@@ -27,8 +26,8 @@ pub(crate) enum Notice {
 /// Where a dictation is, the machine every press, key and word from Hex goes through ([`step`]).
 /// A press starts capture. After finishing, the words wait in `Ready` until the same editor
 /// can accept them. Esc goes back to `Idle` from any active phase, and Hex or the microphone
-/// refusing goes to `Failed`. Desktop has no dictation of its own; the phases are the iOS
-/// app's, and each carries only what it needs: a recording's attempt fences what an earlier
+/// refusing goes to `Failed`. Hex and MLX share the iOS app's phases. Each carries only
+/// what it needs: a recording's attempt fences what an earlier
 /// one's thread still says, and a held shortcut's press time and key live only while the
 /// microphone is open.
 pub(crate) enum Phase {
@@ -67,10 +66,9 @@ pub(crate) struct Words {
 pub(crate) enum RecBackend {
     /// In-process fake Hex for headless runs, scenes, fixtures, and storybook.
     Fake,
-    /// Hex backend selected; waiting for its worker thread to attach via [`Event::ThreadStarted`].
+    /// Waiting for the worker to attach via [`Event::ThreadStarted`].
     Starting,
-    /// Live Hex thread with its command channel and whether it holds a window waker.
-    Hex { cmd: Sender<Cmd>, wakes: bool },
+    Live { cmd: Control, wakes: bool },
 }
 
 /// One recording: its attempt, when the press started it, and its backend transport.
@@ -85,6 +83,15 @@ pub(crate) struct Rec {
 }
 
 impl Rec {
+    pub(crate) fn finish_limit(&self) -> f64 {
+        // Stop can arrive while the first MLX model is still downloading. Allow the
+        // prepare request's ten-minute deadline plus the usual transcription window.
+        match &self.backend {
+            RecBackend::Live { cmd: Control::Mlx(_), .. } => 600.0 + FINISH_LIMIT,
+            _ => FINISH_LIMIT,
+        }
+    }
+
     fn partial(&self, stable: String, tentative: String) -> Option<Words> {
         if stable.is_empty() && tentative.is_empty() {
             // The preview unmounts. A new partial and the final transcript can
@@ -100,23 +107,23 @@ impl Rec {
     }
 
     pub(crate) fn wakes(&self) -> bool {
-        matches!(self.backend, RecBackend::Fake | RecBackend::Hex { wakes: true, .. })
+        matches!(self.backend, RecBackend::Fake | RecBackend::Live { wakes: true, .. })
     }
 
     pub(crate) fn needs_waker(&self) -> bool {
-        matches!(self.backend, RecBackend::Hex { wakes: false, .. })
+        matches!(self.backend, RecBackend::Live { wakes: false, .. })
     }
 
-    pub(crate) fn cmd(&self) -> Option<&Sender<Cmd>> {
+    pub(crate) fn cmd(&self) -> Option<&Control> {
         match &self.backend {
-            RecBackend::Hex { cmd, .. } => Some(cmd),
+            RecBackend::Live { cmd, .. } => Some(cmd),
             RecBackend::Fake | RecBackend::Starting => None,
         }
     }
 
-    pub(crate) fn into_cmd(self) -> Option<Sender<Cmd>> {
+    pub(crate) fn into_cmd(self) -> Option<Control> {
         match self.backend {
-            RecBackend::Hex { cmd, .. } => Some(cmd),
+            RecBackend::Live { cmd, .. } => Some(cmd),
             RecBackend::Fake | RecBackend::Starting => None,
         }
     }
@@ -133,7 +140,7 @@ pub(crate) enum Event {
     Submit { now: f64, kind: SubmitKind },
     Escape,
     /// The Hex worker thread for `attempt` started, with its command channel and waker flag.
-    ThreadStarted { attempt: Attempt, cmd: Sender<Cmd>, wakes: bool },
+    ThreadStarted { attempt: Attempt, cmd: Control, wakes: bool },
     /// The window waker became available after frame 0 and was adopted for the active Hex thread.
     WakerReady,
     /// A frame tick at `now`: marks slow starts and times out stalled finishes when no new
@@ -156,14 +163,14 @@ pub(crate) enum Effect {
     /// Tell the recording's Hex thread to stop (finish) and hand over the words.
     Stop,
     /// Cancel a recording's Hex thread after leaving an active phase.
-    Cancel(Sender<Cmd>),
+    Cancel(Control),
 }
 
 /// Whether [`Event::Tick`] at `now` would transition `d` (lets `poll` skip mutating `Tracked`).
 pub(crate) fn tick_due(d: &Dictation, now: f64, heard_empty: bool) -> bool {
     match &d.phase {
         Phase::Starting { rec, slow: false, .. } => now - rec.since >= PREPARING_AFTER,
-        Phase::Finishing { stopped, .. } => heard_empty && now + 1e-9 >= stopped + FINISH_LIMIT,
+        Phase::Finishing { rec, stopped, .. } => heard_empty && now + 1e-9 >= stopped + rec.finish_limit(),
         _ => false,
     }
 }
@@ -254,7 +261,7 @@ pub(crate) fn step(d: &mut Dictation, event: Event) -> (bool, Option<Effect>) {
         (mut phase, Event::ThreadStarted { attempt, cmd, wakes }) => {
             let matched = match &mut phase {
                 Phase::Starting { rec, .. } | Phase::Listening { rec, .. } | Phase::Finishing { rec, .. } if rec.attempt == attempt => {
-                    rec.backend = RecBackend::Hex { cmd, wakes };
+                    rec.backend = RecBackend::Live { cmd, wakes };
                     true
                 }
                 _ => false,
@@ -265,7 +272,7 @@ pub(crate) fn step(d: &mut Dictation, event: Event) -> (bool, Option<Effect>) {
         (mut phase, Event::WakerReady) => {
             let adopted = match &mut phase {
                 Phase::Starting { rec, .. } | Phase::Listening { rec, .. } | Phase::Finishing { rec, .. } => match &mut rec.backend {
-                    RecBackend::Hex { wakes, .. } if !*wakes => {
+                    RecBackend::Live { wakes, .. } if !*wakes => {
                         *wakes = true;
                         true
                     }
@@ -280,7 +287,7 @@ pub(crate) fn step(d: &mut Dictation, event: Event) -> (bool, Option<Effect>) {
             d.phase = Phase::Starting { rec, slow: true, hold };
             (true, None)
         }
-        (Phase::Finishing { rec, heard, stopped, .. }, Event::Tick { now, heard_empty: true }) if now + 1e-9 >= stopped + FINISH_LIMIT => {
+        (Phase::Finishing { rec, heard, stopped, .. }, Event::Tick { now, heard_empty: true }) if now + 1e-9 >= stopped + rec.finish_limit() => {
             let words = match heard {
                 // `heard` is owned here: append onto `stable`'s buffer instead of a fresh `format!`.
                 Some(Words { mut stable, tentative }) => {
@@ -291,7 +298,7 @@ pub(crate) fn step(d: &mut Dictation, event: Event) -> (bool, Option<Effect>) {
             };
             d.phase = Phase::Ready { target: rec.target, words, delivery: Delivery::TimedOut };
             let cancel = match rec.backend {
-                RecBackend::Hex { cmd, .. } => Some(Effect::Cancel(cmd)),
+                RecBackend::Live { cmd, .. } => Some(Effect::Cancel(cmd)),
                 _ => None,
             };
             (true, cancel)

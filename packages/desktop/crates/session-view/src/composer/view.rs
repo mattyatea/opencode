@@ -605,6 +605,9 @@ fn build_submit_button<S: ComposerHost>(s: &S, p: &Pal, scope: &str, shell: bool
     let stop = stopping(s);
     // Send finishes a dictation and sends its words, so it stays live while one runs.
     let live = ready || stop || s.composer_dictating();
+    if !live && !shell && scope.is_empty() && let Some(action) = s.composer_idle_action(p) {
+        return action;
+    }
     let b = submit_button_face(p, stop, shell, live);
     if live {
         let surface = super::submit_id(s, scope);

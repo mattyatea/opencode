@@ -104,9 +104,11 @@ pub fn intern_project(project: &str) -> OptInternedStr {
     if project.is_empty() {
         return OptInternedStr::EMPTY;
     }
-    let hash = hash_str(project);
-    let arc = PROJECT_INTERNER.get_or_insert(hash, project, |existing, p| &**existing == *p, Box::from);
-    OptInternedStr::from_interned(InternedStr(arc))
+    OptInternedStr::from_interned(intern_placement_id(project))
+}
+
+pub(super) fn intern_placement_id(id: &str) -> InternedStr {
+    InternedStr(PROJECT_INTERNER.get_or_insert(hash_str(id), id, |existing, p| &**existing == *p, Box::from))
 }
 
 /// Interns an optional session directory through `DIR_INTERNER`, storing `""` as `None`.

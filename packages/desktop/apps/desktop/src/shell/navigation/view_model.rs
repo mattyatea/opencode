@@ -61,6 +61,7 @@ impl Spec {
 }
 
 struct FlattenCtx<'a> {
+    show_subagents: bool,
     input: &'a ViewInput,
     children: &'a FxHashMap<usize, Vec<usize>>,
     must_show: &'a [bool],
@@ -75,7 +76,7 @@ impl FlattenCtx<'_> {
         let parent = &self.input.sessions[cur];
         let saved = self.input.subagents.get(&*parent.key);
         let Some(kids) = self.children.get(&cur) else {
-            if !under_fold && saved.is_some() {
+            if !under_fold && saved.is_some() && self.show_subagents {
                 out[pos].subagents = Some(SubagentView::FoldedAll);
             }
             return;
@@ -94,13 +95,22 @@ impl FlattenCtx<'_> {
             }
             return;
         }
+        // Persistent tasks stay visible after completion and do not count toward
+        // the subagent preview limit.
         let mut all = kids.clone();
         all.sort_unstable_by(self.cmp_recent);
+        let has_tasks = all.iter().any(|&i| self.input.sessions[i].task);
+        if has_tasks {
+            for &child in all.iter().filter(|&&i| self.input.sessions[i].task) {
+                self.push_node(child, depth + 1, false, out);
+            }
+            all.retain(|&i| !self.input.sessions[i].task);
+        }
         let expanded = view == SubagentView::All;
         let filtered: Vec<usize> = all.iter().copied().filter(|&c| (self.listed_below)(c)).collect();
         let preview = cap_children(&filtered, |c| self.must_show[c]);
         let kept = if expanded { &all } else { &preview };
-        if kept.is_empty() {
+        if kept.is_empty() && !has_tasks {
             // Finished children leave the preview, but remain reachable from their parent.
             out[pos].subagents = Some(SubagentView::FoldedAll);
             return;
@@ -109,7 +119,7 @@ impl FlattenCtx<'_> {
         for &child in kept {
             self.push_node(child, depth + 1, false, out);
         }
-        if !preview.is_empty() && preview.len() < all.len() && let Some(last) = out.last_mut() {
+        if (has_tasks || !preview.is_empty()) && preview.len() < all.len() && let Some(last) = out.last_mut() {
             last.more.push(SubagentMore {
                 parent_key: parent.key.to_string(),
                 parent_uid: parent.uid.to_string(),
@@ -138,22 +148,25 @@ pub fn project(input: &ViewInput, settings: &NavigationSettings, prev: Option<&L
     let needs_you = |idx: usize| requests.contains_key(&idx);
     let is_hidden = |s: &NavSession| s.hidden || super::hide::is_hidden_until_reply(s, s.hidden_at);
     let status_of = |idx: usize, s: &NavSession| requests.get(&idx).map_or(s.status, |r| r.kind);
-    let listed = |s: &NavSession| settings.subagents || s.parent_id.is_none();
+    let listed = |s: &NavSession| settings.subagents || s.task || s.parent_id.is_none();
 
-    let need_by_key = settings.subagents || !input.pins.is_empty();
+    let branches = settings.subagents || input.sessions.iter().any(|s| s.task);
+    let need_by_key = branches || !input.pins.is_empty();
     let by_key: FxHashMap<&str, usize> = if need_by_key {
         input.sessions.iter().enumerate().map(|(i, s)| (&*s.key, i)).collect()
     } else {
         FxHashMap::default()
     };
 
-    let ancestors = if settings.subagents {
+    let ancestors = if branches {
         resolve_ancestors(&input.sessions, &by_key, &is_hidden)
     } else {
         Vec::new()
     };
     let eff_archived = |idx: usize, s: &NavSession| -> bool {
-        if s.parent_id.is_none() || !settings.subagents {
+        if s.task {
+            s.archived || ancestors[idx].archived
+        } else if s.parent_id.is_none() || !settings.subagents {
             s.archived
         } else {
             let anc = ancestors[idx];
@@ -161,7 +174,7 @@ pub fn project(input: &ViewInput, settings: &NavigationSettings, prev: Option<&L
         }
     };
     let eff_hidden = |idx: usize, s: &NavSession| -> bool {
-        if s.parent_id.is_none() || !settings.subagents {
+        if s.parent_id.is_none() || !branches {
             is_hidden(s)
         } else {
             is_hidden(s) || ancestors[idx].hidden
@@ -171,7 +184,7 @@ pub fn project(input: &ViewInput, settings: &NavigationSettings, prev: Option<&L
         if needs_you(idx) {
             return true;
         }
-        if settings.subagents && s.parent_id.is_some() && ancestors[idx].missing {
+        if branches && s.parent_id.is_some() && ancestors[idx].missing {
             return false;
         }
         !eff_archived(idx, s) && !eff_hidden(idx, s)
@@ -186,10 +199,14 @@ pub fn project(input: &ViewInput, settings: &NavigationSettings, prev: Option<&L
         let is_listed = listed(s);
         let is_active = active(idx, s);
         let is_sel = selected_key == Some(s.key.as_ref());
-        let orphan_subagent = settings.subagents && s.parent_id.is_some() && ancestors[idx].missing;
+        let orphan_subagent = branches && s.parent_id.is_some() && ancestors[idx].missing;
         // Hidden for any while (an hour to forever, or until reply): listed only in Hidden, at the
         // bottom. Server-archived sessions aren't read into the list, so they stay out.
         let in_hidden = !is_active && !orphan_subagent && eff_hidden(idx, s) && !eff_archived(idx, s);
+        if s.task && eff_archived(idx, s) {
+            zones.push(None);
+            continue;
+        }
         if is_listed && !orphan_subagent && (is_active || in_hidden) {
             base_count += 1;
         }
@@ -213,7 +230,7 @@ pub fn project(input: &ViewInput, settings: &NavigationSettings, prev: Option<&L
 
     let mut parent_idx: Vec<Option<usize>> = vec![None; n];
     let mut children: FxHashMap<usize, Vec<usize>> = FxHashMap::default();
-    if settings.subagents {
+    if branches {
         let mut pkey = String::new();
         for (idx, s) in input.sessions.iter().enumerate() {
             let Some(oz) = zones[idx] else { continue };
@@ -242,10 +259,10 @@ pub fn project(input: &ViewInput, settings: &NavigationSettings, prev: Option<&L
     let must_show = family::must_show(input, &requests, &children);
     let listed_below = |idx: usize| -> bool {
         let s = &input.sessions[idx];
-        must_show[idx] || status_of(idx, s) == Status::Working || s.running_children > 0
+        s.task || must_show[idx] || status_of(idx, s) == Status::Working || s.running_children > 0
     };
 
-    let flatten = FlattenCtx { input, children: &children, must_show: &must_show, listed_below: &listed_below, cmp_recent: &cmp_recent };
+    let flatten = FlattenCtx { input, show_subagents: settings.subagents, children: &children, must_show: &must_show, listed_below: &listed_below, cmp_recent: &cmp_recent };
     let build_entries = |mut list: Vec<usize>, sort: &dyn Fn(&usize, &usize) -> Ordering| -> Vec<SessionEntry> {
         list.sort_unstable_by(sort);
         flatten.flatten_roots(list)
@@ -258,7 +275,7 @@ pub fn project(input: &ViewInput, settings: &NavigationSettings, prev: Option<&L
             continue;
         }
         let s = &input.sessions[idx];
-        if s.parent_id.is_some() {
+        if s.parent_id.is_some() && !s.task {
             let direct_forced = requests.contains_key(&idx) || selected_key == Some(s.key.as_ref());
             let locally_hidden = settings.subagents
                 && !eff_archived(idx, s)

@@ -379,6 +379,7 @@ pub trait AttachmentsHost: opencode_kernel::AppFeedback {
     }
     /// Notifies the host that the draft changed (for example, ending prompt-history recall).
     fn on_draft_edited(&mut self) {}
+    fn restore_paste(&mut self, server: &ServerKey, draft: Option<&str>, text: &str);
     /// Notifies the host that a new attachment was added (for example, invalidating mention caches).
     fn on_attachment_added(&mut self) {}
     /// Retarget any mentions when the same attachment moves from inline bytes to a path.

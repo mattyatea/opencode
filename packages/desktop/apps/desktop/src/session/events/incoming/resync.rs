@@ -547,7 +547,9 @@ pub(crate) fn on_visibility(s: &mut App, shown: bool, tx: &mut Tx) {
     on_obstruction(s, Obstruction::OCCLUDED, !shown, Some(tx));
 }
 
-pub(crate) fn on_focus(_s: &mut App, _focused: bool, _tx: &mut Tx) {}
+pub(crate) fn on_focus(s: &mut App, focused: bool, _tx: &mut Tx) {
+    if focused { crate::model_prefs::refresh(s); }
+}
 
 pub(crate) fn on_minimized(s: &mut App, minimized: bool, tx: &mut Tx) {
     on_obstruction(s, Obstruction::MINIMIZED, minimized, Some(tx));
@@ -631,6 +633,7 @@ pub(super) fn on_sessions_landed(s: &mut App, pre_list: &[ResidentMeta], epoch: 
 }
 
 pub(super) fn on_active_landed(s: &mut App, epoch: u64, tx: &mut Tx) {
+    crate::model_prefs::switch::settle(s);
     let server = crate::servers::runtime::active(s).clone();
     let synced_now = Tracked::untracked(&s.stops).active_sync.synced();
     dispatch_event(s, Some(tx), Event::ActiveLanded { server, epoch, synced_now });

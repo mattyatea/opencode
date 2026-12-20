@@ -161,7 +161,7 @@ pub struct CaptureLevel {
 
 /// Shared state between the audio capture callback/worker and the UI thread.
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) struct ActiveCapture {
+pub struct ActiveCapture {
     pub(super) stop_flag: Arc<AtomicBool>,
     pub(super) on_stop: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     pub(super) samples: Arc<Mutex<Vec<i16>>>,
@@ -172,6 +172,16 @@ pub(super) struct ActiveCapture {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl ActiveCapture {
+    /// Native clients share the plugin capture pipeline, including its device recovery and resampler.
+    pub fn start(config: CaptureConfig) -> Result<Self, String> {
+        start_platform_capture(config, Arc::default(), None)
+    }
+
+    /// Drain just the audio since the previous read without closing the microphone.
+    pub fn drain_samples(&self) -> Vec<i16> {
+        std::mem::take(&mut *self.samples.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
     pub(super) fn stop_hardware(&self) {
         self.stop_flag.store(true, Ordering::Release);
         let on_stop = self.on_stop.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -180,9 +190,9 @@ impl ActiveCapture {
         }
     }
 
-    pub(super) fn take_samples(&self) -> Vec<i16> {
+    pub fn take_samples(&self) -> Vec<i16> {
         self.stop_hardware();
-        std::mem::take(&mut *self.samples.lock().unwrap_or_else(|e| e.into_inner()))
+        self.drain_samples()
     }
 
     pub(super) fn take_level(&self) -> Option<f64> {
@@ -195,7 +205,7 @@ impl ActiveCapture {
         None
     }
 
-    pub(super) fn is_ended(&self) -> bool {
+    pub fn is_ended(&self) -> bool {
         self.ended.load(Ordering::Acquire)
     }
 }

@@ -418,6 +418,8 @@ impl ExecuteSummaryBuilder {
         };
         if let Some(prev) = list.last_mut()
             && prev.tool.as_ref() == norm_tool.as_ref()
+            // Equal prompts still create distinct sessions with separate navigation targets.
+            && tool_str != "opencode.task_create"
             && *prev.norm_input == norm_raw
         {
             prev.count += 1;

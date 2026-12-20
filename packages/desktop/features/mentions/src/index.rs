@@ -159,8 +159,8 @@ pub fn merged_roots<'a>(sessions: &'a [SessionInfo], extra: &'a [SessionInfo]) -
     all
 }
 
-/// Sessions a mention can name: loaded roots and what the server found, newest first by
-/// clamped recency (`MentionsHost::session_active_ms`), not the open one.
+/// Sessions a mention can name: unarchived loaded roots and what the server found, newest first
+/// by clamped recency (`MentionsHost::session_active_ms`), not the open one.
 pub fn mention_sessions(host: &dyn MentionsHost) -> Vec<&SessionInfo> {
     let current = host.active_session_id();
     let server = host.server_key();
@@ -168,6 +168,8 @@ pub fn mention_sessions(host: &dyn MentionsHost) -> Vec<&SessionInfo> {
     // Skip `merged_roots`'s raw-recency pre-sort: `host.session_active_ms` can differ from
     // `SessionInfo::active_ms`, and unique IDs make the UTF-16 tie-break a total order.
     let mut all = dedup_roots(host.sessions(), found, |s| Some(s.id.as_str()) != current && session_id_ok(&s.id));
+    // Filter archived after dedup so a newer archived copy doesn't let an older unarchived copy through.
+    all.retain(|s| !s.is_archived());
     all.sort_unstable_by(|a, b| {
         host.session_active_ms(b)
             .cmp(&host.session_active_ms(a))
@@ -254,7 +256,7 @@ fn build_sessions(host: &dyn MentionsHost, key: SessionsKey) -> Sessions {
         .map(|s| Session {
             id: s.id.to_string(),
             description: labels.entry((s.project.as_str(), s.directory.as_str())).or_insert_with(|| rune::text::collapse_whitespace_owned(host.project_label(s))).clone(),
-            local: project.as_ref().is_none_or(|id| *id == s.project) || s.directory == key.directory,
+            local: project.as_ref().is_none_or(|id| s.directory == key.directory || host.session_in_project(s, id)),
             open: host.is_session_tab_open(&s.id),
             updated: host.session_active_ms(s),
             title: title_of(s),

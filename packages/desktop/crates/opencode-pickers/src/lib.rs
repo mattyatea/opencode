@@ -53,7 +53,7 @@ pub use choices::{Choice, CommitTarget, DRAFT, SelectedEvent, SelectedKind, Sele
 pub use effort::Effort;
 pub use flyout::EffortFlyout;
 pub use go_meter::{GoMeterStatus, GoRow, GoUsage, GoWindow, GoWindowKind};
-pub use host::PickerHost;
+pub use host::{ModelPick, PickerHost};
 pub use hover::ModelHover;
 pub use items_cache::{PickerItems, PickerItemsIntoIter};
 pub use prefs::ModelPrefs;
@@ -157,6 +157,7 @@ pub struct PickerCatalog {
     pub provider_integrations: SharedProviderIntegrations,
     /// The `model` the config names (`/api/config`, `configured.ts`).
     pub configured: Option<ModelRef>,
+    pub paste_files: bool,
     /// Context windows in tokens by `provider:id`, backed by the shared models slice.
     pub limits: SharedModelLimits,
     /// Input token prices per 1M tokens by `provider:id` (`model.cost.input`, `usage/limits.ts`, `opencode#66845`).
@@ -467,7 +468,7 @@ impl Pickers {
     pub fn load_config(&mut self, config: &Value) {
         let configured = parse_stream::parse_config_value(config);
         let cat = &mut *self.catalog;
-        cat.configured = configured;
+        (cat.configured, cat.paste_files) = configured;
         cat.cache.active_config = 0;
     }
 

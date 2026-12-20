@@ -307,6 +307,7 @@ pub(in crate::model) fn write_notice_core(w: &mut W, Notice { id, kind }: &Notic
             w.os(data.as_deref()); w.b(*required); w.os(shell.as_deref()); w.os(child.as_deref());
         }
         NoticeKind::Text(t) => { w.push(6); w.s(t); }
+        NoticeKind::Task { sender, session, body } => { w.push(14); w.s(sender); w.s(session); w.s(body); }
         NoticeKind::Idle(None) => w.push(7),
         NoticeKind::Idle(Some(pair)) => { w.push(13); write_step_error(w, &pair.0); w.i(pair.1); }
         NoticeKind::Job { id, description, script, required, body } if lossless_cold => {
@@ -346,6 +347,7 @@ pub(in crate::model) fn read_notice_core(r: &mut R<'_>, lossless_cold: bool) -> 
             data: r.os()?, required: r.b()?, shell: r.os()?, child: r.os()?,
         }),
         6 => NoticeKind::Text(r.s()?),
+        14 => NoticeKind::Task { sender: r.str_slice()?.into(), session: r.str_slice()?.into(), body: r.str_slice()?.into() },
         7 => NoticeKind::Idle(None),
         13 => NoticeKind::Idle(Some(Box::new((read_step_error(r, !lossless_cold)?, r.i()?)))),
         8 if lossless_cold => {

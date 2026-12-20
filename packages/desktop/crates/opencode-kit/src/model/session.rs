@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use super::{InternedDir, ModelRef, OptInternedStr, OptParentId, OptTimestamp, SharedStr};
+use super::{InternedDir, InternedStr, ModelRef, OptInternedStr, OptParentId, OptTimestamp, SharedStr};
 
 /// How a session's latest run ended (`outcome`: `"succeeded"`, `"failed"`, `"interrupted"`).
 /// Rare non-standard values spill losslessly to [`SessionRare::custom_outcome`].
@@ -50,19 +50,22 @@ pub struct SessionRare {
     /// Source session ID for a forked root session (`fork.sessionID`), kept distinct from subagent `parent`.
     pub fork_source: OptParentId,
     /// Remote placement, even when the server itself runs locally.
-    pub workspace_id: Option<Box<str>>,
+    pub workspace_id: Option<InternedStr>,
+    /// Persistent tasks have independent tabs, costs and permissions, unlike subagents.
+    pub task_parent: Option<InternedStr>,
 }
 
 impl SessionRare {
     pub const fn is_empty(&self) -> bool {
-        self.revert.is_none() && self.custom_outcome.is_none() && self.fork_source.is_none() && self.workspace_id.is_none()
+        self.revert.is_none() && self.custom_outcome.is_none() && self.fork_source.is_none()
+            && self.workspace_id.is_none() && self.task_parent.is_none()
     }
 
     pub fn pack(revert: Option<Box<str>>, custom_outcome: Option<Box<str>>, fork_source: OptParentId) -> Option<Box<Self>> {
         if revert.is_none() && custom_outcome.is_none() && fork_source.is_none() {
             None
         } else {
-            Some(Box::new(Self { revert, custom_outcome, fork_source, workspace_id: None }))
+            Some(Box::new(Self { revert, custom_outcome, fork_source, ..Self::default() }))
         }
     }
 }
@@ -150,7 +153,7 @@ impl Clone for SessionInfo {
 // + 20 B align-1 pack (`3 * 6 B` OptTimestamp + `outcome` + `browser`) = 140 B -> 144 B inline
 // with 0 B heap for `<= 30 B` session IDs (vs 136 B inline + 48–64 B heap `Arc<str>` previously;
 // 6 B `OptTimestamp` avoids growing inline size to 152 B).
-// `SessionRare` is heap-allocated only on sessions with `revert`, `custom_outcome`, `workspace_id`, or `fork_source`
+// `SessionRare` is heap-allocated only for revert, custom outcome, workspace, task parent or fork source
 // (+8 B per forked session via interned `OptParentId`; 0 B on ordinary and archived sessions).
 #[cfg(target_pointer_width = "64")]
 const _: () = {
@@ -267,10 +270,10 @@ impl SessionInfo {
         }
     }
 
-    fn update_rare(
+    fn update_rare<T>(
         &mut self,
-        value: Option<Box<str>>,
-        slot: impl FnOnce(&mut SessionRare) -> &mut Option<Box<str>>,
+        value: Option<T>,
+        slot: impl FnOnce(&mut SessionRare) -> &mut Option<T>,
     ) {
         if let Some(v) = value {
             let cold = self.cold.get_or_insert_with(Default::default);
@@ -299,7 +302,15 @@ impl SessionInfo {
     }
 
     pub fn set_workspace_id(&mut self, id: Option<Box<str>>) {
-        self.update_rare(id, |r| &mut r.workspace_id);
+        self.update_rare(id.as_deref().map(super::intern::intern_placement_id), |r| &mut r.workspace_id);
+    }
+
+    pub fn task_parent(&self) -> Option<&str> {
+        self.cold()?.rare.as_ref()?.task_parent.as_deref()
+    }
+
+    pub fn set_task_parent(&mut self, parent: OptParentId) {
+        self.update_rare(parent.into_option(), |r| &mut r.task_parent);
     }
 
     pub fn set_revert(&mut self, value: Option<String>) {

@@ -12,11 +12,26 @@
 //! active session already carries an explicit model) stay [`HydrationState::Deferred`] until
 //! either `on_ready` runs immediately after Frame 0 or a caller demands them earlier.
 
-use opencode_kernel::Slot;
+use opencode_kernel::{Feature, KernelBuilder, Slot};
 pub use opencode_pickers::{ModelPrefs, ModelPresetsStore};
 
 use crate::pickers::Effort;
 use crate::{App, Route};
+
+mod shared;
+pub(crate) mod switch;
+pub(crate) use shared::{refresh, updated};
+
+pub(crate) struct ModelFeature;
+
+impl Feature<App> for ModelFeature {
+    fn id(&self) -> &'static str { "feature.model_preferences" }
+
+    fn register(&self, builder: &mut KernelBuilder<App>) {
+        switch::register(builder);
+        shared::register(builder);
+    }
+}
 
 /// Desktop's global store, which holds both keys.
 const GLOBAL: &str = "opencode.global.dat";

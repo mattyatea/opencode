@@ -206,7 +206,7 @@ pub(crate) struct ParsedCache {
     pub(crate) active_models_providers: u64,
     pub(crate) active_agents: u64,
     providers: ParsedLru<u64, Arc<ParsedProviders>>,
-    config: ParsedLru<u64, Option<ModelRef>>,
+    config: ParsedLru<u64, (Option<ModelRef>, bool)>,
     models: ParsedLru<(u64, u64), Arc<ParsedModels>>,
     agents: ParsedLru<u64, Arc<ParsedAgents>>,
 }
@@ -419,12 +419,13 @@ impl Pickers {
         true
     }
 
-    fn install_config(&mut self, content_id: u64, next: Option<ModelRef>) {
+    fn install_config(&mut self, content_id: u64, next: (Option<ModelRef>, bool)) {
         let cat = &mut *self.catalog;
         let prev_cid = std::mem::replace(&mut cat.cache.active_config, content_id);
-        let prev = std::mem::replace(&mut cat.configured, next);
+        let prev = std::mem::replace(&mut cat.configured, next.0);
+        let paste_files = std::mem::replace(&mut cat.paste_files, next.1);
         if prev_cid != 0 {
-            cat.cache.config.insert(prev_cid, prev);
+            cat.cache.config.insert(prev_cid, (prev, paste_files));
         }
     }
 

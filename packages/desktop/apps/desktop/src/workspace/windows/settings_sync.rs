@@ -125,6 +125,12 @@ impl App {
         if prev.language != self.settings.language {
             crate::language::sync_setting(self, tx);
         }
+        if prev.dictation.instructions != self.settings.dictation.instructions {
+            let edit = &mut self.kernel.slots.get_mut(&crate::settings::SETTINGS_PAGES).dictation_instructions;
+            if !edit.focused {
+                *edit = rune::TextEdit::new(&self.settings.dictation.instructions);
+            }
+        }
         if prev.keybinds != self.settings.keybinds {
             crate::keymap::overrides::apply(&self.settings.keybinds);
             crate::menubar::refresh();

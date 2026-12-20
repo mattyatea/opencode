@@ -218,6 +218,15 @@ impl App {
     ) -> bool {
         let (ty, data, done) = (e.ty.as_ref(), e.data.as_ref(), &e.done);
         let sid = e.session_id.as_ref();
+        match ty {
+            "preference.updated" if matches!(data["key"].as_str(), Some("model" | "settings" | "language")) => {
+                crate::model_prefs::updated(self, data["key"].as_str().unwrap_or_default());
+            }
+            "session.compaction.ended" | "session.compaction.failed" | "session.inbox.cancelled" | "session.deleted" => {
+                crate::model_prefs::switch::on_event(self, sid, ty, data);
+            }
+            _ => {}
+        }
         if matches!(ty, "session.asset.removed" | "session.revert.staged" | "session.revert.cleared"
             | "session.revert.committed" | "session.moved" | "session.deleted")
             || (matches!(ty, "session.asset.added" | "session.asset.updated") && data["asset"]["source"] == "reply")

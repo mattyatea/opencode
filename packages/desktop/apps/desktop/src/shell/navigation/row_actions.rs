@@ -31,7 +31,7 @@ pub(super) enum ArchiveAction {
 
 impl ArchiveAction {
     pub(super) fn for_row(sr: &SessionRow) -> Self {
-        if sr.session.parent_id.is_some() {
+        if sr.session.parent_id.is_some() && !sr.session.task {
             if sr.can_archive() { Self::ShowAgain } else { Self::None }
         } else if sr.archived {
             if sr.session.archived { Self::Unarchive } else { Self::ShowAgain }
@@ -274,6 +274,21 @@ pub(super) fn open_session_menu(
     let muted = crate::session_menu::preferences::muted(server, id);
     // Rename, Copy and Export first, then everything else.
     let mut menu = Menu::new(t!("command.category.session")).item(Item::new("rename", t!("common.rename")).enabled(!regenerating));
+    let parents = crate::servers::runtime::with_server(s, server, |s| {
+        let mut items = Vec::new();
+        let mut current = s.session_untracked(id);
+        while let Some(parent) = current.and_then(|info| info.task_parent()) {
+            if items.len() >= s.sessions.len() { break; }
+            current = s.session_untracked(parent);
+            let name = current.map(|info| &*info.title).filter(|title| !title.is_empty()).unwrap_or(parent);
+            items.push(Item::new(format!("task-parent:{parent}"), name));
+        }
+        items
+    }).unwrap_or_default();
+    if !parents.is_empty() {
+        let title = t!("session.child.backToParent");
+        menu = menu.submenu("task-parents", title, Menu::new(title).items(parents.into_iter().rev()));
+    }
     if let Some(crate::session_menu::Line::Sub { id: sid, title, menu: sub }) = copy_sub {
         menu = menu.submenu(sid, title, sub);
     }
@@ -309,6 +324,10 @@ pub(super) fn open_session_menu(
         let Some(picked) = picked else { return };
         let before = (*s.route).clone();
         match picked {
+            key if key.starts_with("task-parent:") => {
+                use crate::session_menu::SessionMenuHost as _;
+                s.open_session(&srv, &key["task-parent:".len()..], tx);
+            }
             "rename" => s.open_rename_dialog(&target),
             "pin" => {
                 let r = PinRef::new(srv.clone(), sid.clone());

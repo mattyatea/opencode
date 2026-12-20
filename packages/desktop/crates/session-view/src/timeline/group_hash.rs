@@ -282,6 +282,7 @@ pub(super) fn hash_notice_kind(kind: &opencode_kit::model::NoticeKind, h: &mut i
             (id, description, script.map(|o| std::mem::discriminant(&o)), required, body).hash(h);
         }
         NoticeKind::Text(text) => text.hash(h),
+        NoticeKind::Task { sender, session, body } => (sender, session, body).hash(h),
     }
 }
 

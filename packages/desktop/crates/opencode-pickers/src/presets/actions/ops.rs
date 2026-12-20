@@ -12,7 +12,7 @@ use super::super::state::{
     own_id, presets_list_inner, rows_from_entries, valid_presets_inner,
 };
 use super::super::{Preset, ordered_speeds, same_models, same_preset, toggle_speed};
-use crate::{Effort, Kind, PickerHost, Pickers, Selection, menu};
+use crate::{Effort, ModelPick, PickerHost, Pickers, Selection, menu};
 
 /// Dyn-compatible host boundary for non-`El` preset menu helpers in `presets::{actions, keys, state}`.
 ///
@@ -22,7 +22,7 @@ pub(in super::super) trait PresetOps: 'static {
     fn pickers(&self) -> &Pickers;
     fn pickers_mut(&mut self) -> &mut Pickers;
     fn selection(&self) -> Selection;
-    fn commit_selection(&mut self, selected: Selection, kind: Kind);
+    fn pick_model(&mut self, pick: ModelPick);
     fn close_picker_with(&mut self, reason: menu::CloseReason, tx: &mut Tx);
     fn recent_at_open(&self) -> Vec<String>;
     fn nudge_preset(&mut self, index: usize, delta: i32, tx: &mut Tx);
@@ -43,8 +43,8 @@ impl<S: PickerHost> PresetOps for S {
         <S as PickerHost>::selection(self)
     }
 
-    fn commit_selection(&mut self, selected: Selection, kind: Kind) {
-        <S as PickerHost>::commit_selection(self, selected, kind);
+    fn pick_model(&mut self, pick: ModelPick) {
+        <S as PickerHost>::pick_model(self, pick);
     }
 
     fn close_picker_with(&mut self, reason: menu::CloseReason, tx: &mut Tx) {
@@ -127,33 +127,27 @@ pub(super) fn init_open(s: &mut dyn PresetOps) {
     s.pickers_mut().preset_menu.active = start;
 }
 
-fn prepare_apply_preset(pk: &mut Pickers, preset: &Preset, selected: &mut Selection) -> bool {
+fn prepare_apply_preset(pk: &Pickers, preset: &Preset, mut selected: Selection) -> Option<ModelPick> {
     let std_key = preset.key();
     let target_key = pk
         .speed_model_key(&std_key, preset.speed.as_deref())
         .unwrap_or_else(|| std_key.clone());
-    let Some(m) = pk.catalog.models.find_key(&target_key) else {
-        return false;
-    };
+    let m = pk.catalog.models.find_key(&target_key)?;
     let variant = m
         .resolve_effort(preset.variant.as_deref())
         .unwrap_or_default()
         .to_owned();
     m.provider().clone_into(&mut selected.model.provider);
     m.id().clone_into(&mut selected.model.id);
-    pk.prefs.set_speed(&std_key, preset.speed.as_deref());
-    pk.prefs.set_variant(&std_key, &variant);
     selected.model.variant = variant;
     selected.effort = Effort::Chosen;
-    pk.prefs.picked(&std_key);
-    true
+    Some(ModelPick { selected, key: std_key, edit: crate::host::ModelEdit::Preset(preset.speed.clone()) })
 }
 
 #[inline(never)]
 pub(in super::super) fn apply_preset(s: &mut dyn PresetOps, preset: &Preset) {
-    let mut selected = s.selection();
-    if prepare_apply_preset(s.pickers_mut(), preset, &mut selected) {
-        s.commit_selection(selected, Kind::Model);
+    if let Some(pick) = prepare_apply_preset(s.pickers(), preset, s.selection()) {
+        s.pick_model(pick);
     }
 }
 

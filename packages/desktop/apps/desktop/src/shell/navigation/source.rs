@@ -337,7 +337,12 @@ fn collect_server<'a>(
         }
     }
 
-    let current_root_id = open_on_server.map(|id| index.root_of(id));
+    let mut current_path = FxHashSet::default();
+    let mut current = open_on_server.map(|id| index.root_of(id));
+    while let Some(id) = current {
+        if !current_path.insert(id) { break; }
+        current = index.get(id).and_then(SessionInfo::task_parent);
+    }
     let mut tabs_by_id: FxHashMap<&str, &crate::tabs::Tab> = FxHashMap::default();
     for tab in rune::Tracked::untracked(&s.tabs).iter() {
         if !tab.is_draft() && tab.server == *snap.server {
@@ -434,11 +439,12 @@ fn collect_server<'a>(
             && c.raw_dir == info.directory
         {
             // A closed project's sessions stay out of the list until used again, except the one on screen (`opencode#69108`).
-            if c.nav.project_id.as_deref().is_some_and(is_closed) && current_root_id != Some(info.id.as_str()) {
+            if c.nav.project_id.as_deref().is_some_and(is_closed) && !current_path.contains(info.id.as_str()) {
                 continue;
             }
             if c.nav.title == info.title
-                && c.nav.parent_id == info.parent
+                && c.nav.task == info.task_parent().is_some()
+                && c.nav.parent_id.as_deref() == info.task_parent().or(info.parent.as_deref())
                 && c.nav.branch.as_deref() == branch_str
                 && c.nav.detached == detached
                 && c.nav.running_children == running_children
@@ -456,7 +462,8 @@ fn collect_server<'a>(
             let branch = if c.nav.branch.as_deref() == branch_str { c.nav.branch.clone() } else { branch_str.map(Rc::from) };
             let updated = Rc::new(NavSession {
                 key: Rc::clone(&c.nav.key), uid: Rc::clone(&c.nav.uid), server: snap.server.clone(),
-                id: c.nav.id.clone(), parent_id: info.parent.clone(), title: info.title.clone(),
+                id: c.nav.id.clone(), title: info.title.clone(),
+                task: info.task_parent().is_some(), parent_id: info.task_parent().map_or_else(|| info.parent.clone(), Into::into),
                 directory: c.nav.directory.share(), project_id: c.nav.project_id.clone(),
                 project_name: Rc::clone(&c.nav.project_name), branch, detached, worktree: c.nav.worktree.clone(),
                 running_children, status: st, request_since, run_since, activity, archived, hidden, hidden_at,
@@ -480,7 +487,7 @@ fn collect_server<'a>(
             .map(|np| Rc::clone(&np.id))
             .or_else(|| project.map(|p| Rc::from(p.id.as_str())))
             .or_else(|| (!projectless && !info.project.is_empty() && info.project != "global").then(|| Rc::from(info.project.as_str())));
-        if project_id.as_deref().is_some_and(is_closed) && current_root_id != Some(info.id.as_str()) {
+        if project_id.as_deref().is_some_and(is_closed) && !current_path.contains(info.id.as_str()) {
             continue;
         }
         let project_name: Rc<str> = nav_proj
@@ -506,7 +513,8 @@ fn collect_server<'a>(
             uid,
             server: snap.server.clone(),
             id: info.id.clone(),
-            parent_id: info.parent.clone(),
+            task: info.task_parent().is_some(),
+            parent_id: info.task_parent().map_or_else(|| info.parent.clone(), Into::into),
             title: info.title.clone(),
             directory: info.directory.share(),
             project_id, project_name, branch: branch_str.map(Rc::from), detached, worktree,
@@ -722,7 +730,7 @@ pub fn collect_input(s: &App) -> ViewInput {
             built
         }
     };
-    let subagents: Rc<HashMap<String, SubagentView>> = if !show_subagents {
+    let subagents: Rc<HashMap<String, SubagentView>> = if !show_subagents && !sessions.iter().any(|s| s.task) {
         Rc::clone(cache.empty_subagents.get_or_insert_with(|| Rc::new(HashMap::new())))
     } else {
         match &cache.subagents_map {

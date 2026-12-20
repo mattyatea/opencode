@@ -335,6 +335,10 @@ impl App {
         if ty.starts_with("session.revert.") && !sid.is_empty() { (done.revert, done.reread_inbox) = self.apply_revert(ty, data, sid); }
         done.selected = self.apply_selected(ty, data, sid);
         done.info = done.selected.as_ref().is_some_and(|s| s.has_durable) | self.apply_created(ty, data, sid, now) | self.apply_archive(ty, data, sid);
+        if ty == "session.task.detached" && let Some(idx) = self.session_index(sid) {
+            self.write_session_meta_at(idx, |i| i.set_task_parent(opencode_kit::model::OptParentId::NONE));
+            done.info = true;
+        }
         if ty == "session.deleted" && !sid.is_empty() {
             let (removed, deleted, deleted_parent) = self.apply_deleted(sid);
             (done.info, done.deleted, done.deleted_parent) = (done.info | removed, deleted, deleted_parent);
@@ -594,6 +598,13 @@ impl App {
     /// authoritative `SessionInfo` (`packages/client/src/solid/data.ts:901-905` calls `session.sync`).
     fn apply_created(&mut self, ty: &str, data: &Value, sid: &str, now: i64) -> bool {
         if ty != "session.created" || sid.is_empty() { return false; }
+        if let Some(parent) = data["taskParentID"].as_str() {
+            if self.session_untracked(parent).is_none() {
+                self.list_tasks(sid);
+            }
+            self.fetch_info(sid);
+            return false;
+        }
         let Some(parent) = data["parentID"].as_str().filter(|p| !p.is_empty()) else { return false };
         crate::shell::navigation::subagents::note(self, parent, true);
         if let Some(idx) = self.session_index(sid) {

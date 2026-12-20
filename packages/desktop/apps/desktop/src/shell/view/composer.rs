@@ -431,6 +431,32 @@ impl ComposerHost for App {
         self.suggest_edited();
         true
     }
+    fn composer_stage_text(&mut self, text: &str) -> bool {
+        if text.len() < 120 || !self.composer_ext.pickers.catalog.paste_files
+            || self.composer_shell_mode() || !self.live() || !crate::dropzone::accepts_attachments(self)
+        {
+            return false;
+        }
+        let normalized;
+        let text = if text.contains('\r') {
+            normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+            &normalized[..]
+        } else {
+            text
+        };
+        // Match @opencode/util/paste, including JavaScript's UTF-16 length.
+        if text.encode_utf16().nth(7999).is_none() && text.match_indices('\n').nth(119).is_none() {
+            return false;
+        }
+        let a = &self.composer_ext.attach;
+        let name = session_view::composer::attachments::next_pasted_name("text", "txt", |name| {
+            a.files.iter().any(|f| f.name == name)
+                || a.paths.iter().any(|p| p.name == name)
+                || a.uploads.list().iter().any(|u| u.name == name)
+        });
+        crate::attachments::upload_clipboard(self, name, "text/plain", text.as_bytes().to_vec());
+        true
+    }
     fn composer_paste_files(&mut self, files: &[std::path::PathBuf]) -> bool {
         if !crate::dropzone::accepts_attachments(self) {
             return false;
@@ -598,6 +624,10 @@ impl ComposerHost for App {
     }
     fn composer_face_bare(&self) -> bool {
         session_view::dock::bare(self)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn composer_idle_action(&self, p: &Pal) -> Option<El> {
+        crate::session::composer::voice::button(self, p)
     }
     fn composer_toolbar_items(&self, p: &Pal, scope: &str, queues: bool) -> Vec<El> {
         if scope.is_empty() && self.composer_docked_actions() {

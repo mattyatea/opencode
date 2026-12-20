@@ -11,6 +11,7 @@ const analyze = require("./analyze");
 const shared = require("./tab_shared");
 const charts = require("./tab_charts");
 const ledger = require("./tab_ledger");
+const breakdown = require("./breakdown");
 
 const {
     LINE,
@@ -74,6 +75,7 @@ function newState() {
         rawOpening: 0,
         rawModal: null,
         db: Object.create(null),
+        prompt: breakdown.create(),
         cache: sprites.newCache(),
         lastLoaded: Object.create(null),
         lastSid: "",
@@ -242,6 +244,7 @@ function panel(env, view, props) {
     const localeId = env.I18n.Locale().id;
     const snap = analyze.load(env, env.state.db, sid, session);
     const derived = getDerived(env.state, snap);
+    const prompt = breakdown.load(env, props, session);
 
     const isMobile = props.placement === "mobile";
     const width = props.width || 440;
@@ -268,7 +271,7 @@ function panel(env, view, props) {
 
     // Outer memo short-circuits the entire panel in 1 hit when an update only touched `rawDialog`.
     const outerVer = `${snap.rev}:${refreshErr || ""}:${pal.key}:${localeId}:${isMobile ? 1 : 0}:${padX}:${innerW}:${sel || ""}:${hov || ""}:${timeMode}:${env.state.showAllRev}:${rawOpen ? 1 : 0}:${rawOpening ? 1 : 0}:${sheenImg || 0}:${hatchImg || 0}:${dotImg || 0}:${totalImg || 0}`;
-    const contentNode = view.Memo("ctx-panel-content", outerVer, () => {
+    const contentNode = view.Memo("ctx-panel-content", `${outerVer}:${prompt.rev}`, () => {
         const { smallSet, showCache, cacheLow } = derived;
         const focusKey = hov || sel;
         const cacheActive = timeMode === "cache";
@@ -434,6 +437,11 @@ function panel(env, view, props) {
 
         // 2. LOADING / ERROR / EMPTY / CONTENT
         const body = [];
+        if (prompt.request.kind !== "idle") {
+            body.push(view.Memo("ctx-next", `${prompt.rev}:${localeId}:${pal.key}:${narrowTok}`, () =>
+                breakdown.render(env, view, prompt, pal, narrowTok)
+            ));
+        }
         const statusCard = (key, py, gap, children) => ui.col(
             { key, w: "full", py, px: 16, center: true, gap, radius: 6, fill: "bg-base", border: "border-base", borderWidth: 0.5 },
             children

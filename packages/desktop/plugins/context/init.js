@@ -122,6 +122,13 @@ module.exports = plugin.defineWindow((ctx) => {
     }
 
     register();
+    env.Server.OnEvent("agent.updated").Connect((event) => {
+        const prompt = env.state && env.state.prompt;
+        if (!prompt || prompt.request.kind === "idle") return;
+        if (event.directory && prompt.request.directory && event.directory !== prompt.request.directory) return;
+        prompt.agents++;
+        env.refresh();
+    });
     I18n.Changed.Connect(() => {
         register();
     });

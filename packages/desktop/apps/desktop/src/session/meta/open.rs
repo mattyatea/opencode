@@ -663,6 +663,7 @@ impl App {
                     crate::plugin_host::dormant::wake(self, "goal", crate::plugin_host::dormant::Why::Use);
                 }
                 self.list_children(id);
+                self.list_tasks(id);
                 self.read_open_requests(id);
                 if let Some(dir) = self.session(id).map(|i| i.directory.clone()) {
                     crate::subagents::shells::list(self, &dir);
@@ -718,6 +719,7 @@ impl App {
         if let Some(id) = &open_id {
             self.send_inbox_request(id);
             self.list_children(id);
+            self.list_tasks(id);
             self.read_open_requests(id);
             self.ensure_session_worktrees(id, false);
             self.reload_session(id);

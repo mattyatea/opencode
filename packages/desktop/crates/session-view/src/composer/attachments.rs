@@ -117,6 +117,11 @@ impl FallbackText {
 
     #[inline(never)]
     fn apply_inner(self, s: &mut dyn super::ops::ComposerOps, tx: &mut Tx) {
+        if !self.own_pills && s.composer_stage_text(&self.text) {
+            tx.animated();
+            tx.follow_edge();
+            return;
+        }
         let edit = s.composer_edit_mut();
         match self.html.as_deref().filter(|_| edit.is_rich() && !edit.is_secure()) {
             Some(html) if self.own_pills => {
@@ -331,8 +336,11 @@ fn paste_sync(
     // Word, Excel and other Office apps add RTF and a rendered image beside the text; let the
     // text field paste the text instead of attaching the rendered image (`opencode#68197`).
     // Shell mode (`!`) accepts only text, never binary or file attachments.
-    if s.composer_shell_mode() || is_rich_text_paste(content) {
+    if s.composer_shell_mode() {
         return Some(false);
+    }
+    if is_rich_text_paste(content) {
+        return Some(!content.has_own_pills() && s.composer_stage_text(content.text()));
     }
     match paste_immediate_outcome_inner(s, content) {
         PasteOutcome::Attached => {
@@ -390,7 +398,7 @@ pub fn paste<S: ComposerHost>(s: &mut S, content: &ClipboardContent, tx: &mut Tx
         });
         return true;
     }
-    false
+    !content.has_own_pills() && s.composer_stage_text(content.text())
 }
 
 /// Deduplicating push helper for a host's `Vec<Attachment>`; returns `true` if inserted.

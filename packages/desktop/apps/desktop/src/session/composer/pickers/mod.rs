@@ -24,6 +24,9 @@ const CATALOG_STALE_REFRESH: std::time::Duration = std::time::Duration::from_sec
 const PICKER_MISSING_RETRY_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(5);
 
 impl PickerHost for App {
+    fn pick_model(&mut self, pick: ModelPick) {
+        crate::model_prefs::switch::choose(self, pick);
+    }
     fn knobs(&self) -> &rune_knobs::Knobs {
         &self.diag.knobs
     }

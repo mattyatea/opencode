@@ -19,7 +19,8 @@ use crate::tools::{byte_lru_cache, byte_lru_cache_bytes, byte_lru_rest_trim};
 
 impl FlatCallsPlan {
     fn retained_bytes(&self) -> usize {
-        self.visible.iter().fold(std::mem::size_of::<Self>(), |acc, fc| {
+        let links = std::mem::size_of_val(&*self.tasks) + self.tasks.iter().map(|(_, id)| id.len()).sum::<usize>();
+        self.visible.iter().fold(std::mem::size_of::<Self>() + links, |acc, fc| {
             acc.saturating_add(std::mem::size_of::<FlatCall>())
                 .saturating_add(fc.tool.len())
                 .saturating_add(fc.args_summary.as_deref().map_or(0, str::len))
@@ -53,6 +54,7 @@ struct RawCall<'a> {
     tool: Option<Cow<'a, str>>,
     status: CallStatus,
     input: Option<&'a RawValue>,
+    metadata: Option<&'a RawValue>,
 }
 
 impl<'de> Deserialize<'de> for RawCall<'de> {
@@ -79,6 +81,7 @@ impl<'de> Deserialize<'de> for RawCall<'de> {
                             };
                         }
                         "input" => out.input = map.next_value::<Option<&'de RawValue>>()?,
+                        "metadata" => out.metadata = map.next_value::<Option<&'de RawValue>>()?,
                         _ => {
                             map.next_value::<de::IgnoredAny>()?;
                         }
@@ -106,15 +109,30 @@ fn build_flat_calls_plan(raw_meta: &str, limit: usize) -> FlatCallsPlan {
         .filter_map(|rv| {
             let c = serde_json::from_str::<RawCall<'_>>(rv.get()).ok()?;
             let tool = c.tool?;
-            Some((tool, c.status, c.input))
+            Some((tool, c.status, c.input, c.metadata))
         })
         .collect();
     let total = valid.len();
     let hidden = total.saturating_sub(limit);
+    let mut tasks = Vec::new();
     let visible = valid
         .into_iter()
         .skip(hidden)
-        .map(|(tool, status, raw_in)| {
+        .enumerate()
+        .map(|(index, (tool, status, raw_in, metadata))| {
+            #[derive(serde::Deserialize)]
+            struct Target {
+                #[serde(rename = "sessionID", alias = "targetID")]
+                id: Box<str>,
+            }
+            let source = match tool.as_ref() {
+                "opencode.task_create" => metadata,
+                "opencode.task_send" | "opencode.task_read" => raw_in,
+                _ => None,
+            };
+            if let Some(raw) = source && let Ok(target) = serde_json::from_str::<Target>(raw.get()) {
+                tasks.push((index, target.id));
+            }
             let input = raw_in
                 .and_then(|rv| serde_json::from_str::<InputSummary>(rv.get()).ok())
                 .unwrap_or_default();
@@ -132,7 +150,7 @@ fn build_flat_calls_plan(raw_meta: &str, limit: usize) -> FlatCallsPlan {
         })
         .collect::<Vec<_>>()
         .into_boxed_slice();
-    FlatCallsPlan { hidden, visible }
+    FlatCallsPlan { hidden, visible, tasks: tasks.into_boxed_slice() }
 }
 
 const FLAT_CALLS_CAP: usize = 8;

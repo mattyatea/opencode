@@ -345,6 +345,7 @@ pub(crate) struct RawAgent<'a> {
 #[derive(Default)]
 pub(crate) struct RawConfigObj {
     pub(crate) model: Option<Value>,
+    pub(crate) paste_files: Option<bool>,
     pub(crate) plugins: [Option<Value>; 4],
 }
 
@@ -370,12 +371,18 @@ fn encode_payload(list: PickerList, raw: &Value) -> Vec<u8> {
 }
 
 pub(crate) fn write_slim_config_item(arr: &mut ArrWriter<'_>, is_doc: bool, kept: &RawConfigObj) -> JsonResult {
-    if kept.model.is_none() && kept.plugins.iter().all(Option::is_none) {
+    if kept.model.is_none() && kept.paste_files.is_none() && kept.plugins.iter().all(Option::is_none) {
         return Ok(());
     }
     let write_kept = |buf: &mut Vec<u8>| {
         write_obj(buf, |o| {
             o.opt_value("model", kept.model.as_ref())?;
+            if let Some(enabled) = kept.paste_files {
+                o.field("experimental", |buf| write_obj(buf, |exp| {
+                    exp.bool("paste_files", enabled);
+                    Ok(())
+                }))?;
+            }
             PLUGIN_KEYS.iter().zip(&kept.plugins).try_for_each(|(k, v)| o.opt_value(k, v.as_ref()))
         })
     };
@@ -404,6 +411,8 @@ fn write_slim_config(raw: &Value, out: &mut Vec<u8>) -> JsonResult {
         let src = if is_doc { &entry["info"] } else { entry };
         let Some(obj) = src.as_object() else { continue };
         let kept = RawConfigObj {
+            paste_files: obj.get("experimental").filter(|v| v.is_object())
+                .map(|v| v["paste_files"].as_bool().unwrap_or(false)),
             model: is_doc.then(|| obj.get("model").filter(|v| !v.is_null()).cloned()).flatten(),
             plugins: PLUGIN_KEYS.map(|k| obj.get(k).filter(|v| !v.is_null()).cloned()),
         };

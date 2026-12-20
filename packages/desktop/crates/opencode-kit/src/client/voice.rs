@@ -150,6 +150,29 @@ fn with_directory(base: &str, directory: Option<&str>) -> String {
 }
 
 impl Server {
+    /// ChatGPT-plan calls use the server's sideband for delegation and transcripts.
+    pub async fn start_voice_call(&self, sdp: &str, directory: &str, session: &str) -> Result<Value, WireError> {
+        let body = json!({ "sdp": sdp, "directory": directory, "viewing": { "id": session } });
+        self.write_within("POST", "/api/experimental/voice/call", Some(body), VOICE_SESSION_TIMEOUT)
+            .await.map(|v| v["data"].clone())
+    }
+
+    pub async fn voice_call_events(&self, call: &str, after: u64) -> Result<Value, WireError> {
+        let path = format!("/api/experimental/voice/call/{}/events?after={after}", encode_component(call));
+        // The call endpoint can wait 20s, longer than the default GET timeout.
+        self.get_json(&path, None, VOICE_SESSION_TIMEOUT).await.map(|(v, _)| v["data"].clone())
+    }
+
+    pub async fn stop_voice_call(&self, call: &str) -> Result<(), WireError> {
+        let path = format!("/api/experimental/voice/call/{}", encode_component(call));
+        self.write("DELETE", &path, None).await.map(|_| ())
+    }
+
+    pub async fn view_voice_call(&self, call: &str, session: &str) -> Result<(), WireError> {
+        let path = format!("/api/experimental/voice/call/{}/view", encode_component(call));
+        self.write("POST", &path, Some(json!({ "id": session }))).await.map(|_| ())
+    }
+
     /// Lists live voice models (`GET /api/experimental/voice/models`), optionally scoped to
     /// `directory` so project `.opencode/opencode.jsonc` realtime configs are included.
     pub async fn voice_models(&self, directory: Option<&str>) -> Result<VoiceModels, WireError> {

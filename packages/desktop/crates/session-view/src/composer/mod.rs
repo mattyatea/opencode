@@ -122,6 +122,7 @@ mod ops {
         fn composer_attachments(&self) -> &[Attachment];
         fn composer_paste_attachment(&mut self, attachment: Attachment) -> bool;
         fn composer_accepts_images(&self) -> bool;
+        fn composer_stage_text(&mut self, text: &str) -> bool;
         fn composer_stage_pasted_image(
             &mut self,
             mime: &str,
@@ -157,6 +158,9 @@ mod ops {
         }
         fn composer_accepts_images(&self) -> bool {
             <S as ComposerHost>::composer_accepts_images(self)
+        }
+        fn composer_stage_text(&mut self, text: &str) -> bool {
+            <S as ComposerHost>::composer_stage_text(self, text)
         }
         fn composer_stage_pasted_image(
             &mut self,
@@ -492,6 +496,7 @@ pub trait ComposerHost: TimelineHost {
     fn composer_queue_card_key(&self, _file: &str) -> Option<String> { None }
     fn composer_remove_attachment(&mut self, _identity: &str) {}
     fn composer_paste_attachment(&mut self, _attachment: Attachment) -> bool { false }
+    fn composer_stage_text(&mut self, _text: &str) -> bool { false }
     /// Whether the currently selected model accepts inline image attachments.
     fn composer_accepts_images(&self) -> bool { true }
     /// Stages pathless clipboard image bytes as an uploaded path attachment when the selected model
@@ -564,6 +569,8 @@ pub trait ComposerHost: TimelineHost {
     /// Whether the face draws its own surfaces (the Classic question's raised body over its
     /// footer tray), so the composer's card steps back while it shows.
     fn composer_face_bare(&self) -> bool { false }
+    /// Optional replacement for the disabled Send button on an empty normal prompt.
+    fn composer_idle_action(&self, _p: &Pal) -> Option<El> { None }
     fn composer_toolbar_items(&self, p: &Pal, _scope: &str, _queues: bool) -> Vec<El> {
         vec![attach_button::<Self>(p), spacer().key("room").h(28.0).min_w(0.0)]
     }

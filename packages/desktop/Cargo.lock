@@ -1082,6 +1082,7 @@ dependencies = [
  "serde_json",
  "session-view",
  "terminal",
+ "tungstenite",
  "ureq",
  "ureq-web",
  "url",

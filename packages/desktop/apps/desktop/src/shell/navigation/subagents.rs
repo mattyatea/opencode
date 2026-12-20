@@ -60,6 +60,9 @@ pub(crate) fn note(s: &mut App, parent: &str, has_children: bool) -> bool {
     match (index, has_children) {
         (None, true) => remember(s, key, SubagentView::Preview),
         (Some(i), false) => {
+            if rune::Tracked::untracked(&s.sessions).iter().any(|session| session.task_parent() == Some(parent)) {
+                return false;
+            }
             state_mut(s).subagents.remove(i);
             save(s);
             true

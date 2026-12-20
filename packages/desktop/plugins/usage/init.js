@@ -25,6 +25,34 @@ module.exports = plugin.defineWindow((ctx) => {
     const Commands = ctx.GetService("Commands");
     const System = ctx.GetService("System");
     const Theme = ctx.GetService("Theme");
+    require("./subscriptions").register({ ctx, I18n, Composer, Server, Servers, System });
+
+    const search = ctx.CreateEditor();
+    const statisticsChanged = ctx.CreateSignal();
+    let statistics;
+    let statisticsPage;
+    search.Changed.Connect(() => {
+        if (statistics) statistics.resetPage();
+    });
+    function registerStatistics() {
+        if (statisticsPage) statisticsPage.Withdraw();
+        statisticsPage = ctx.AddSettingsPage({
+            id: "statistics",
+            title: I18n.T("stats.title"),
+            description: I18n.T("stats.description"),
+            icon: "status",
+            render() {
+                if (!statistics) {
+                    statistics = require("./statistics").create({
+                        I18n, Server, Servers, System, search, changed: statisticsChanged,
+                    });
+                }
+                return statistics.render();
+            },
+        });
+    }
+    registerStatistics();
+    I18n.Changed.Connect(registerStatistics);
 
     const changed = ctx.CreateSignal();
     const cache = {};

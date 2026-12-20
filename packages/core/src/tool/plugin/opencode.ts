@@ -545,6 +545,7 @@ export const Plugin = {
                 ),
               )
               return {
+                metadata: { sessionID: task.id },
                 output: {
                   sessionID: task.id,
                   taskParentID: context.sessionID,

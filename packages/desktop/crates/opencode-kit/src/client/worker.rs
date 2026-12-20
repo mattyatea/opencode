@@ -731,6 +731,7 @@ async fn handle_request(r: Request, server: Server, inbox_tx: Sender<Incoming>, 
         Request::Branches { directory, search, generation } => { let result = server.branches(&directory, &search).await; send(Incoming::Branches { directory, search, generation, result }) }
         Request::Inbox { session: id, since } => { let result = server.read_media_refs(&format!("/api/session/{id}/inbox")).await.map(|v| list(&v)); send(Incoming::Inbox { session: id, since, result }) }
         Request::Children(id) => server.fetch_children(&id).await.map_or(true, |sessions| send(Incoming::Children { parent: id, sessions })),
+        Request::TaskTree(id) => server.fetch_task_tree(&id).await.map_or(true, |sessions| send(Incoming::TaskTree(sessions))),
     };
     if ok { ControlFlow::Continue(()) } else { ControlFlow::Break(()) }
 }

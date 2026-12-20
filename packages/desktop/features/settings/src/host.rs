@@ -386,6 +386,7 @@ pub trait SettingsHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback +
     }
     fn set_server_hidden(&mut self, _key: &ServerKey, _hidden: bool, _tx: &mut Tx) {}
     /// Whether this run has a controllable local "This computer" server slot.
+    fn dictation_local_server(&self) -> Option<opencode_kit::client::Server> { None }
     fn can_toggle_local_server(&self) -> bool {
         false
     }

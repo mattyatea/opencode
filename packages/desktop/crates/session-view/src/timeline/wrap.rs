@@ -448,16 +448,18 @@ impl RowSpec {
 
     #[inline(never)]
     fn prompt_fold_in(&self, expanded: &Disclosures) -> Option<bool> {
-        let id = self.key.strip_prefix("u-")?;
-        if !matches!(
-            self.content,
-            RowContent::User { .. } | RowContent::Pending { .. }
-        ) {
-            return None;
-        }
         if expanded.none_touched() {
             return None;
         }
+        let id = match self.content {
+            RowContent::User { .. } | RowContent::Pending { .. } => self.key.strip_prefix("u-")?,
+            RowContent::Notice { .. } | RowContent::PendingNotice(..) => {
+                let id = self.key.strip_prefix("n-")?;
+                let state = expanded.get_prefixed(crate::fold::KEY_PREFIX, id)?;
+                return Some(is_shutting(Some(state)));
+            }
+            _ => return None,
+        };
         let prompt_state = expanded.get_prefixed(crate::fold::KEY_PREFIX, id);
         let prompt_present = prompt_state.is_some();
         if is_shutting(prompt_state) || expanded.any_shutting_parts("quote-open:", id, ":") {

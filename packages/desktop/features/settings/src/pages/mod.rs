@@ -43,6 +43,8 @@ pub use route::{ExtensionsTab, Page};
 /// What the pages hold while Settings is open.
 #[derive(Default)]
 pub struct State {
+    pub dictation_catalog: crate::DictationCatalog,
+    pub dictation_instructions: TextEdit,
     pub page: Page,
     /// Models' search (`settings-filter-search`).
     pub search: TextEdit,
@@ -102,6 +104,7 @@ impl State {
     /// Takes focus out of every field on the pages.
     pub fn blur_fields(&mut self) {
         self.search.focused = false;
+        self.dictation_instructions.focused = false;
         self.accounts.blur();
         self.find.query.focused = false;
         self.fonts.blur();
@@ -152,6 +155,7 @@ pub fn show_page(host: &mut dyn SettingsHost, page: Page) {
         host.switch_server(&key);
     }
     match &page {
+        Page::General if !cfg!(target_arch = "wasm32") => crate::dictation::open(host),
         Page::Providers => {
             host.sync_catalogs(None);
             go_usage::load(host);

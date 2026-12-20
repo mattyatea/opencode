@@ -478,7 +478,8 @@ impl<'de> de::DeserializeSeed<'de> for CallItemSeed<'_> {
                     cleaned_meta.as_deref(),
                     self.compress,
                 );
-                if let Some(m) = meta_range {
+                // The flat Execute view reads the created session ID even past the flattening limit.
+                if let Some(m) = meta_range.filter(|_| raw_tool.as_deref() != Some("opencode.task_create")) {
                     let meta_used = valid
                         && self.builder.collapsed.is_some()
                         && !matches!(raw_tool.as_deref(), Some("Bun" | "fetch" | "search" | "agent" | "llm"))

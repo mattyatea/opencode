@@ -26,6 +26,7 @@ pub struct ModelPrefs {
     /// `provider/model` there; absent means standard speed).
     speeds: BTreeMap<String, String>,
     write: Option<Write>,
+    revision: u64,
 }
 
 fn keys(v: &Value) -> Vec<String> {
@@ -52,7 +53,7 @@ impl ModelPrefs {
         let speeds = v["speed"].as_object().into_iter().flatten()
             .filter_map(|(k, speed)| Some((k.split_once('/').map(|(p, m)| [p, ":", m].concat())?, speed.as_str()?.to_owned())))
             .collect();
-        ModelPrefs { favorites: keys(&v["favorite"]), recent, user, variants, speeds, write }
+        ModelPrefs { favorites: keys(&v["favorite"]), recent, user, variants, speeds, write, revision: 0 }
     }
 
     pub fn is_favorite(&self, key: &str) -> bool {
@@ -168,8 +169,15 @@ impl ModelPrefs {
         self.save();
     }
 
-    fn save(&self) {
+    pub fn revision(&self) -> u64 { self.revision }
+
+    fn save(&mut self) {
         let Some(write) = self.write else { return };
+        self.revision = self.revision.wrapping_add(1);
+        write(self.to_json().to_string());
+    }
+
+    pub fn to_json(&self) -> Value {
         let user: Vec<Value> = self.user.iter().filter_map(|(k, shown)| {
             let (p, m) = k.split_once(':')?;
             Some(json!({ "providerID": p, "modelID": m, "visibility": if *shown { "show" } else { "hide" } }))
@@ -184,7 +192,7 @@ impl ModelPrefs {
         if !speed.is_empty() {
             obj["speed"] = Value::Object(speed);
         }
-        write(obj.to_string());
+        obj
     }
 
     pub(crate) fn estimated_bytes(&self) -> usize {

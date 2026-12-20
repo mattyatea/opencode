@@ -48,6 +48,7 @@ pub fn parse_session(p: &Value) -> SessionInfo {
         browser: BrowserGrant::of(&p["permissions"]),
     };
     info.set_workspace_id(p["location"]["workspaceID"].as_str().map(Box::from));
+    info.set_task_parent(intern_parent_opt(p["experimental"]["taskParentID"].as_str()));
     info
 }
 

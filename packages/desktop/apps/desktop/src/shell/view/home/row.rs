@@ -73,21 +73,30 @@ fn shown_ids_count(groups: &[Group<'_>], open: bool) -> usize {
 /// slice with zero heap allocations and zero hashing whenever the exact ordered ID sequence
 /// matches (e.g. busy, unread, or title rebuilds of `home-grid`).
 pub(super) fn cached_nav_ids(groups: &[Group<'_>], open: bool) -> (Rc<[String]>, u64) {
-    let len = shown_ids_count(groups, open);
+    cached_nav_ids_where(
+        shown_ids_count(groups, open),
+        |cached| groups.iter().flat_map(|g| g.shown_ids(open)).eq(cached.iter().map(String::as_str)),
+        |owned| {
+            for g in groups {
+                owned.extend(g.shown_ids(open).map(str::to_owned));
+            }
+        },
+    )
+}
+
+/// Shared cache check for a visible session-ID sequence other than Home's day groups (the narrow
+/// window's project groups): `same` compares the cached slice against the new order and `fill`
+/// writes a miss, so memoized rebuilds with an unchanged order allocate nothing.
+pub(super) fn cached_nav_ids_where(
+    len: usize,
+    same: impl FnOnce(&[String]) -> bool,
+    fill: impl FnOnce(&mut Vec<String>),
+) -> (Rc<[String]>, u64) {
     let hit = NAV_IDS
         .try_with(|cell| {
             let slot = cell.try_borrow().ok()?;
             let cached = slot.as_ref()?;
-            if cached.ids.len() != len {
-                return None;
-            }
-            let shown = groups.iter().flat_map(|g| g.shown_ids(open));
-            cached
-                .ids
-                .iter()
-                .map(String::as_str)
-                .eq(shown)
-                .then(|| (Rc::clone(&cached.ids), cached.ver))
+            (cached.ids.len() == len && same(&cached.ids)).then(|| (Rc::clone(&cached.ids), cached.ver))
         })
         .ok()
         .flatten();
@@ -95,9 +104,7 @@ pub(super) fn cached_nav_ids(groups: &[Group<'_>], open: bool) -> (Rc<[String]>,
         return hit;
     }
     let mut owned = Vec::with_capacity(len);
-    for g in groups {
-        owned.extend(g.shown_ids(open).map(str::to_owned));
-    }
+    fill(&mut owned);
     let ids: Rc<[String]> = Rc::from(owned);
     let ver = nav_ids_version(&ids);
     ensure_nav_ids_rest_hook();
@@ -133,7 +140,7 @@ impl StopRef<'_> {
 
 /// Borrowed equivalent of [`project_or_dir`], matching its exact logic without allocating a
 /// `String` before the [`rune::memo`] hit check.
-fn project_or_dir_cow<'a>(project: Option<&'a model::Project>, dir: &'a str) -> Cow<'a, str> {
+pub(super) fn project_or_dir_cow<'a>(project: Option<&'a model::Project>, dir: &'a str) -> Cow<'a, str> {
     if opencode_kit::path::is_scratch(dir) {
         return Cow::Borrowed(opencode_i18n::t!("navigation.section.noProject"));
     }

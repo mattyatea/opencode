@@ -1,11 +1,13 @@
 //! Desktop host adapter for `opencode-feature-dictation` (`features/dictation`).
 //!
-//! Hex voice dictation drives a local desktop process via `hex-client` and a filesystem watcher,
-//! neither of which exists in a browser; on `wasm32` the feature crate is omitted and the host
-//! hooks are no-ops.
+//! Native dictation uses Hex or Rune microphone capture and an MLX-capable server.
+//! On `wasm32` the feature crate is omitted and the host hooks are no-ops.
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use opencode_feature_dictation::*;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod mlx;
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
@@ -140,6 +142,19 @@ fn dock_visible(s: &App) -> bool {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl DictationHost for App {
+    fn use_mlx(&self) -> bool {
+        self.settings.dictation.mlx
+    }
+
+    fn mlx_worker(&self) -> MlxWorker {
+        mlx::worker(self)
+    }
+
+    fn cleanup_button(&self) -> bool {
+        let prefs = &self.settings.dictation;
+        prefs.mlx && prefs.cleanup && prefs.button
+    }
+
     fn dictation(&self) -> &Dictation {
         self.kernel.slots.get(&DICTATION)
     }

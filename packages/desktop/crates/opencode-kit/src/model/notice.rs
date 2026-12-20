@@ -82,6 +82,8 @@ pub enum NoticeKind {
     /// `MAX_JOB_BODY_BYTES`; stays smaller than `Finished` so `size_of::<NoticeKind>()` is unchanged).
     Job { id: String, description: String, script: Option<Outcome>, required: bool, body: Option<Box<str>> },
     Text(String),
+    /// Incoming correspondence stays synthetic: it cannot be edited or reverted as a prompt.
+    Task { sender: Box<str>, session: Box<str>, body: Box<str> },
     /// The run ended (an `idle` message): never shown as a notice, it closes the turn whose changed
     /// files Changed files lists, and carries the structured error on `outcome: "failed"` when the
     /// turn failed (boxed so `size_of::<NoticeKind>()` and non-failed idles stay unchanged).
@@ -287,6 +289,15 @@ fn kind(ty: &str, m: &Value) -> Option<NoticeKind> {
             match description.and_then(|d| d.strip_prefix("Instructions updated: ")) {
                 Some(keys) => instructions(keys.split(',').map(str::trim).filter(|k| !k.is_empty()).map(str::to_owned).collect()),
                 None => NoticeKind::Text(description.map_or_else(|| s(&m["text"]), str::to_owned)),
+            }
+        }
+        "synthetic" if m["metadata"]["source"] == "task" => {
+            let meta = &m["metadata"];
+            let session = meta["fromSessionID"].as_str().unwrap_or_default();
+            NoticeKind::Task {
+                sender: description.unwrap_or(session).into(),
+                session: session.into(),
+                body: meta["text"].as_str().or_else(|| m["text"].as_str()).unwrap_or_default().into(),
             }
         }
         "synthetic" => {

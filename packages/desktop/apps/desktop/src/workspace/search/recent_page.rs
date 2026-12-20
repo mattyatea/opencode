@@ -30,6 +30,26 @@ const DROP_OFF_UI_MIN_SESSIONS: usize = 64;
 const DROP_OFF_UI_MIN_CAPACITY: usize = 512;
 
 impl App {
+    pub(crate) fn list_tasks(&self, id: &str) {
+        if self.session_untracked(id).is_some_and(|i| i.parent.is_some()) {
+            return;
+        }
+        if let Source::Live { requests: Some(r), .. } = &*self.source {
+            r.send(Request::TaskTree(id.to_owned())).ok();
+        }
+    }
+
+    // The root index includes persistent tasks. Fill gaps across page boundaries
+    // without overwriting newer SSE metadata on already resident sessions.
+    pub(crate) fn merge_task_tree(&mut self, mut list: Vec<SessionInfo>) -> bool {
+        list.retain(|i| !i.is_archived() && self.session_untracked(&i.id).is_none());
+        if !self.children_listed(list) {
+            return false;
+        }
+        self.session_search.invalidate();
+        true
+    }
+
     /// Replace the page, dropping active roots that vanished from it (archived or deleted while
     /// disconnected) unless open in a tab or active route, which are re-verified via `Lookup`,
     /// then pruning excess stale unreferenced rows above `MAX_RETAINED_SESSIONS`.
@@ -80,6 +100,14 @@ impl App {
         // `prepare_listed` already moved the old backing buffer out via `std::mem::take`, so this
         // replaces an empty `Vec::new()` without freeing on the UI thread.
         *self.sessions = list;
+        let mut missing = std::collections::HashSet::new();
+        for info in Tracked::untracked(&self.sessions) {
+            if let Some(parent) = info.task_parent()
+                && self.session_untracked(parent).is_none() && missing.insert(parent)
+            {
+                self.list_tasks(&info.id);
+            }
+        }
         finish_listed_page(
             &mut self.recent_page,
             &mut self.recent_reload,

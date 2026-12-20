@@ -48,6 +48,7 @@ pub enum Incoming {
     PromptAccepted { session: String, id: String },
     /// Every direct subagent session of `parent` (the reply to `Request::Children`).
     Children { parent: String, sessions: Vec<SessionInfo> },
+    TaskTree(Vec<SessionInfo>),
     Messages { session: String, messages: Vec<Message> },
     Event { ty: String, data: Value },
     /// Zero-DOM `session.text.delta` / `session.reasoning.delta` SSE fast path.
@@ -258,6 +259,7 @@ pub enum Request {
     /// Every direct subagent session of a session, page after page (`GET /api/session?parentID=`,
     /// as Desktop's `listChildren`), replied as `Incoming::Children`: a root's cost counts them.
     Children(String),
+    TaskTree(String),
 }
 
 pub enum Write {

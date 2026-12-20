@@ -385,6 +385,8 @@ pub fn session_info_eq(a: &SessionInfo, b: &SessionInfo) -> bool {
         && a.outcome_str() == b.outcome_str()
         && a.revert() == b.revert()
         && a.fork_source() == b.fork_source()
+        && a.task_parent() == b.task_parent()
+        && a.workspace_id() == b.workspace_id()
         && a.archived() == b.archived()
         && *browser == b.browser
 }

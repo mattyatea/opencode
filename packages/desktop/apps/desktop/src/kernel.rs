@@ -238,7 +238,7 @@ pub fn build() -> Kernel<App> {
     b.with_feature(&crate::attachments::ComposerInputFeature);
     b.with_feature(&crate::connect::ConnectFeature);
     #[cfg(not(target_arch = "wasm32"))]
-    b.with_feature(&crate::dictation::DictationFeature);
+    b.with_feature(&crate::dictation::DictationFeature).with_feature(&crate::session::composer::voice::VoiceFeature);
     b.with_feature(&crate::files::FilesFeature);
     b.with_feature(&crate::find::FindFeature);
     b.with_feature(&crate::free_limit::FreeLimitFeature);
@@ -260,7 +260,7 @@ pub fn build() -> Kernel<App> {
     b.with_feature(&crate::review::ReviewFeature);
     b.with_feature(&crate::session_menu::SessionMenuFeature);
     b.with_feature(&crate::settings::SettingsFeature);
-    b.with_feature(&crate::background_notice::BackgroundNoticeFeature);
+    b.with_feature(&crate::background_notice::BackgroundNoticeFeature).with_feature(&crate::model_prefs::ModelFeature);
     b.with_feature(&crate::subagents::SubagentsFeature);
     b.with_feature(&crate::switcher::SwitcherFeature);
     b.with_feature(&crate::surfaces::terminal::TerminalSurfaceFeature);
@@ -369,7 +369,7 @@ pub fn build() -> Kernel<App> {
         crate::servers::health::HEALTH_WAKE, crate::plugin_host::native::embeds::EMBEDS,
         crate::plugin_host::aux_windows::AUX_MANAGER, crate::plugin_host::aux_windows::AUX_HOST, crate::plugin_host::aux_windows::AUX_EDITORS,
         crate::popup::FALLBACK_SEQ, crate::tick::NOW_MINUTE, crate::tick::NOW_SECOND,
-        crate::session::pages::HOVER_PREFETCH, crate::view::home::list::HOME_HOVER,
+        crate::session::pages::HOVER_PREFETCH, crate::view::home::list::HOME_HOVER, crate::view::home::narrow::NARROW_FOLDS,
         crate::plugin_host::WINDOW_SLOT_REGIONS, crate::knobs::SAVED_KNOBS,
         crate::view::splash::SPLASH, crate::view::HEADER_FIT, crate::view::SESSION_OVERLAY_REGIONS, crate::shell::chrome::forms::DOCK_FACE_CACHE,
     );

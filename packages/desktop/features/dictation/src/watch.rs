@@ -11,6 +11,7 @@ use rune::Waker;
 use crate::DictationHost;
 
 pub(crate) enum Backend {
+    Mlx,
     /// In-process: ready after `Dictation::prepare`, words `FAKE_TRANSCRIBE` after the stop.
     Fake,
     /// The real Hex: its endpoint file, and its data folder (where Windows' Hex is installed).
@@ -22,7 +23,7 @@ impl Backend {
     /// Hex until a window's toolbar starts watching. `wake` joins that window to changes.
     pub(crate) fn watch(&self, wake: Option<&Waker>) -> Option<Presence> {
         match self {
-            Backend::Fake => Some(Presence::Running),
+            Backend::Fake | Backend::Mlx => Some(Presence::Running),
             Backend::Hex { file, support } => WATCH.with(|w| {
                 let w = w.get_or_init(|| Watch::spawn(file.clone(), support.clone()));
                 if let Some(wake) = wake {

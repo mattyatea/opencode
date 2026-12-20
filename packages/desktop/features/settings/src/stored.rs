@@ -12,13 +12,21 @@ use serde_json::{Map, Value, json};
 use crate::Settings;
 use crate::types::{CODE_FONTS, UI_FONTS};
 
+pub mod portable;
+
 pub(crate) const GLOBAL: &str = "opencode.global.dat";
 const V3: &str = "settings.v3";
 const RUNE: &str = "rune.settings";
 const LANGUAGE: &str = "language";
 
 /// The flat keys kept in `settings.v3`, and where: (flat key, v3 section, v3 key).
-const SHARED: [(&str, &str, &str); 25] = [
+const SHARED: [(&str, &str, &str); 31] = [
+    ("dictation.language", "dictation", "language"),
+    ("dictation.cleanup", "dictation", "cleanup"),
+    ("dictation.trigger", "dictation", "trigger"),
+    ("dictation.model", "dictation", "model"),
+    ("dictation.variant", "dictation", "variant"),
+    ("dictation.instructions", "dictation", "instructions"),
     ("showAgentPicker", "general", "showCustomAgents"),
     ("modelRoles", "general", "modelRoles"),
     ("foldUserMessages", "general", "foldUserMessages"),
@@ -72,23 +80,48 @@ pub fn load() -> Settings {
 
 /// Written behind; an unchanged set writes nothing.
 pub fn save(settings: &Settings) {
+    save_inner(settings, false);
+    portable::note_save();
+}
+
+fn save_inner(settings: &Settings, remote: bool) {
     let all = settings.to_json();
     let mut rune = all.as_object().cloned().unwrap_or_default();
     storage::update_json(GLOBAL, V3, |v3| {
         for (flat, section, key) in SHARED {
+            if remote && !portable::shared(section, key) { continue; }
             let value = take(&mut rune, flat);
             let Some(value) = value.map(|v| shared_value(flat, v)) else { continue };
             let target = if section.is_empty() { &mut *v3 } else { object(v3, section) };
-            target.insert(key.to_owned(), value);
+            if matches!(flat, "notifications" | "sounds" | "timelineDetail") {
+                portable::overlay(target.entry(key).or_insert(Value::Null), &value);
+            } else if flat == "workspaces" && let Value::Object(fields) = value {
+                object(target, key).extend(fields);
+            } else {
+                target.insert(key.to_owned(), value);
+            }
         }
     });
+    if remote {
+        storage::update_json(GLOBAL, RUNE, |doc| {
+            for key in ["theme", "appearance", "newCodeModeTimeline"] {
+                if let Some(value) = rune.remove(key) { doc.insert(key.into(), value); }
+            }
+        });
+        storage::update_json(GLOBAL, V3, |v3| {
+            object(v3, "workspaces").insert("worktree".into(), rune["workspaces"]["worktree"].clone());
+        });
+        return;
+    }
     if let Some(Value::Object(p)) = rune.get("permissions")
         && p.is_empty()
     {
         rune.remove("permissions");
     }
     match rune.remove("language") {
-        Some(Value::String(locale)) => storage::write_json(GLOBAL, LANGUAGE, &json!({ "locale": locale })),
+        Some(Value::String(locale)) => storage::update_json(GLOBAL, LANGUAGE, |doc| {
+            doc.insert("locale".into(), Value::String(locale));
+        }),
         _ => storage::delete(GLOBAL, LANGUAGE),
     }
     storage::write_json(GLOBAL, RUNE, &Value::Object(rune));

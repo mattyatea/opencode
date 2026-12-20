@@ -44,6 +44,7 @@ mod ops {
         fn picker_running(&self) -> Option<Selection>;
         fn picker_fallback_model(&self) -> Option<ModelRef>;
         fn picker_changed(&mut self, scope: &str);
+        fn pick_model(&mut self, pick: super::ModelPick);
         fn commit_selection(&mut self, selected: Selection, kind: Kind);
         fn picker_uses_drawer(&self, kind: Kind) -> bool;
         fn picker_uses_presets(&self) -> bool;
@@ -81,6 +82,7 @@ mod ops {
         fn picker_running(&self) -> Option<Selection> { <S as PickerHost>::picker_running(self) }
         fn picker_fallback_model(&self) -> Option<ModelRef> { <S as PickerHost>::picker_fallback_model(self) }
         fn picker_changed(&mut self, scope: &str) { <S as PickerHost>::picker_changed(self, scope); }
+        fn pick_model(&mut self, pick: super::ModelPick) { <S as PickerHost>::pick_model(self, pick); }
         fn commit_selection(&mut self, selected: Selection, kind: Kind) { <S as PickerHost>::commit_selection(self, selected, kind); }
         fn picker_uses_drawer(&self, kind: Kind) -> bool { <S as PickerHost>::picker_uses_drawer(self, kind) }
         fn picker_uses_presets(&self) -> bool { <S as PickerHost>::picker_uses_presets(self) }
@@ -166,9 +168,37 @@ fn apply_menu_effect_ops(s: &mut dyn ops::HostOps, effect: menu::Effect, tx: &mu
     }
 }
 
+/// Keep the choice and its preference edits together until the host accepts the switch.
+pub struct ModelPick {
+    pub selected: Selection,
+    pub(crate) key: String,
+    pub(crate) edit: ModelEdit,
+}
+
+pub(crate) enum ModelEdit {
+    Recent,
+    Variant,
+    Preset(Option<String>),
+}
+
+impl ModelPick {
+    pub fn commit(self, host: &mut impl PickerHost) {
+        let prefs = &mut host.pickers_mut().prefs;
+        if let ModelEdit::Preset(speed) = &self.edit {
+            prefs.set_speed(&self.key, speed.as_deref());
+        }
+        if !matches!(self.edit, ModelEdit::Recent) {
+            prefs.set_variant(&self.key, &self.selected.model.variant);
+        }
+        prefs.picked(&self.key);
+        host.commit_selection(self.selected, Kind::Model);
+    }
+}
+
 /// Host hooks for the agent, model and effort pickers. The provided methods are the pickers'
 /// behaviour; a host overrides only the hooks above them.
 pub trait PickerHost: Sized + 'static {
+    fn pick_model(&mut self, pick: ModelPick) { pick.commit(self); }
     fn knobs(&self) -> &Knobs;
     fn composer_edit_mut(&mut self) -> &mut TextEdit;
     /// The host renders the touch actions below the window, independently of the editor.
