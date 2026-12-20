@@ -99,16 +99,42 @@ jobs:
       - name: Fetch models catalog
         run: bun packages/core/script/update-models-snapshot.ts .cache/models-catalog/api.json
 
-      - name: Build Rune Web
+      - name: Set up Rust for Web
         working-directory: packages/desktop
-        env:
-          OPENCODE_WEB_FAST: ${{ inputs.build_only && '1' || '0' }}
+        id: web-tools
         run: |
           rustup toolchain install
           rustup target add wasm32-unknown-unknown
           version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
-          cargo install wasm-bindgen-cli --version "$version" --locked
-          pwsh -File scripts/web.ps1 -NoServe
+          test -n "$version"
+          echo "bindgen=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Web Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: packages/desktop -> target
+          key: web-wasm32-${{ inputs.build_only && 'fast' || 'release' }}
+          cache-bin: false
+
+      - name: Cache wasm-bindgen
+        id: bindgen-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-${{ steps.web-tools.outputs.bindgen }}-linux
+
+      - name: Install wasm-bindgen
+        if: steps.bindgen-cache.outputs.cache-hit != 'true'
+        working-directory: packages/desktop
+        env:
+          VERSION: ${{ steps.web-tools.outputs.bindgen }}
+        run: cargo install wasm-bindgen-cli --bin wasm-bindgen --version "$VERSION" --locked
+
+      - name: Build Rune Web
+        working-directory: packages/desktop
+        env:
+          OPENCODE_WEB_FAST: ${{ inputs.build_only && '1' || '0' }}
+        run: pwsh -File scripts/web.ps1 -NoServe
 
       - name: Build CLI with Rune Web
         working-directory: packages/cli
@@ -149,9 +175,8 @@ jobs:
           path: out
           if-no-files-found: error
 
-  # Bundle the same fork CLI as the standalone macOS download.
-  desktop-mac-arm64:
-    needs: [version, build]
+  build-desktop-mac-arm64:
+    needs: version
     runs-on: macos-26
     timeout-minutes: 180
     env:
@@ -164,31 +189,87 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Set up Rust for macOS
+        working-directory: packages/desktop
+        run: rustup toolchain install
+
+      - name: Cache macOS Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: packages/desktop -> target
+          key: macos-arm64-${{ env.OPENCODE_RUNE_PROFILE }}
+          cache-bin: false
+
+      - name: Build Rune desktop
+        working-directory: packages/desktop
+        env:
+          OPENCODE_RUNE_BUNDLE_CLI: "0"
+        run: |
+          apps/desktop/scripts/set-crate-version.sh "$PWD" "$OPENCODE_RUNE_VERSION"
+          apps/desktop/scripts/build-app.sh "$RUNNER_TEMP/app"
+          tar -cf "$RUNNER_TEMP/desktop.tar" -C "$RUNNER_TEMP/app" OpenCode.app
+
+      - name: Upload app for packaging
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: native-desktop-arm64
+          path: ${{ runner.temp }}/desktop.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  desktop-mac-arm64:
+    needs: [version, build, build-desktop-mac-arm64]
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Download app
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: native-desktop-arm64
+          path: ${{ runner.temp }}/app
+
       - name: Download fork CLI
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-archives
           path: ${{ runner.temp }}/archives
 
-      - name: Build and verify Rune desktop
+      - name: Bundle fork CLI and sign
         working-directory: packages/desktop
+        env:
+          OPENCODE_RUNE_VERSION: ${{ needs.version.outputs.version }}
         run: |
-          mkdir -p "$RUNNER_TEMP/cli" "$RUNNER_TEMP/app" "$GITHUB_WORKSPACE/out"
+          mkdir -p "$RUNNER_TEMP/cli"
+          tar -xf "$RUNNER_TEMP/app/desktop.tar" -C "$RUNNER_TEMP/app"
           tar -xzf "$RUNNER_TEMP/archives/cli-darwin-arm64.tar.gz" -C "$RUNNER_TEMP/cli"
           export OPENCODE_RUNE_CLI_BIN="$RUNNER_TEMP/cli/opencode"
-          rustup toolchain install
-          apps/desktop/scripts/set-crate-version.sh "$PWD" "$OPENCODE_RUNE_VERSION"
-          apps/desktop/scripts/build-app.sh "$RUNNER_TEMP/app"
           app="$RUNNER_TEMP/app/OpenCode.app"
+          node scripts/fetch-cli.mjs --target darwin-arm64 --dest "$app/Contents/Resources"
+          codesign --force --sign - "$app"
           codesign --verify --deep --strict "$app"
-          OPENCODE_RUNE_SMOKE_HEADLESS=1 apps/desktop/scripts/smoke-app.sh "$app"
-          ditto -c -k --norsrc --keepParent "$app" "$GITHUB_WORKSPACE/out/opencode-desktop-mac-arm64.zip"
+
+      - name: Smoke-test packaged desktop
+        working-directory: packages/desktop
+        env:
+          OPENCODE_RUNE_SMOKE_HEADLESS: "1"
+        run: apps/desktop/scripts/smoke-app.sh "$RUNNER_TEMP/app/OpenCode.app"
+
+      - name: Archive desktop
+        run: |
+          mkdir -p out
+          ditto -c -k --norsrc --keepParent "$RUNNER_TEMP/app/OpenCode.app" out/opencode-desktop-mac-arm64.zip
 
       - name: Upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-desktop
           path: out
+          compression-level: 0
           if-no-files-found: error
 
   publish:
