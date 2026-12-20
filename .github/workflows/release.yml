@@ -21,6 +21,10 @@ on:
         required: false
         type: boolean
         default: false
+      build_only:
+        description: "Build downloadable artifacts without creating a release"
+        type: boolean
+        default: false
 
 concurrency:
   # Runs for the same version queue; automatic versions are unique per run.
@@ -29,9 +33,6 @@ concurrency:
 
 permissions:
   contents: read
-
-env:
-  OPENCODE_FORK_WEB: solid
 
 defaults:
   run:
@@ -80,7 +81,7 @@ jobs:
   build:
     needs: version
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 180
     env:
       OPENCODE_VERSION: ${{ needs.version.outputs.version }}
       OPENCODE_CHANNEL: latest
@@ -98,15 +99,30 @@ jobs:
       - name: Fetch models catalog
         run: bun packages/core/script/update-models-snapshot.ts .cache/models-catalog/api.json
 
-      - name: Build
+      - name: Build Rune Web
+        working-directory: packages/desktop
+        env:
+          OPENCODE_WEB_FAST: ${{ inputs.build_only && '1' || '0' }}
+        run: |
+          rustup toolchain install
+          rustup target add wasm32-unknown-unknown
+          version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
+          cargo install wasm-bindgen-cli --version "$version" --locked
+          pwsh -File scripts/web.ps1 -NoServe
+
+      - name: Build CLI with Rune Web
         working-directory: packages/cli
-        run: bun run build && rm -rf dist/.bun
+        run: |
+          if [ "$BUILD_ONLY" = "true" ]; then export OPENCODE_TARGET=darwin-arm64; fi
+          bun run build && rm -rf dist/.bun
         env:
           BUN_COMPILE_RELEASE: bun-v1.4.4
+          BUILD_ONLY: ${{ inputs.build_only }}
           OPENCODE_MODELS_SNAPSHOT: ${{ github.workspace }}/.cache/models-catalog/api.json
           GH_TOKEN: ${{ github.token }} # read-only; raises the rate limit for Bun release downloads
 
       - name: Verify bundled models catalog
+        if: ${{ !inputs.build_only }}
         run: bun packages/cli/script/catalog-smoke.ts packages/cli/dist/cli-linux-x64/bin/opencode
         env:
           OPENCODE_MODELS_SNAPSHOT: ${{ github.workspace }}/.cache/models-catalog/api.json
@@ -133,58 +149,40 @@ jobs:
           path: out
           if-no-files-found: error
 
-  # Desktop app for macOS arm64 only. It bundles the CLI for its own target, so the CLI is built here for that target.
+  # Bundle the same fork CLI as the standalone macOS download.
   desktop-mac-arm64:
-    needs: version
+    needs: [version, build]
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 180
     env:
-      OPENCODE_VERSION: ${{ needs.version.outputs.version }}
-      OPENCODE_CHANNEL: latest
-      OPENCODE_TARGET: darwin-arm64
+      OPENCODE_RUNE_VERSION: ${{ needs.version.outputs.version }}
+      OPENCODE_RUNE_BUILD_CHANNEL: stable
+      OPENCODE_RUNE_PROFILE: ${{ inputs.build_only && 'release-thin' || 'release' }}
     steps:
       - name: Check out
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
 
-      - name: Set up Bun
-        uses: ./.github/actions/setup-bun
+      - name: Download fork CLI
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          bun-version: 1.4.4
-          install-flags: --os=darwin --cpu=arm64
+          name: release-archives
+          path: ${{ runner.temp }}/archives
 
-      - name: Fetch models catalog
-        run: bun packages/core/script/update-models-snapshot.ts .cache/models-catalog/api.json
-
-      - name: Build CLI
-        working-directory: packages/cli
-        run: bun run build && rm -rf dist/.bun
-        env:
-          BUN_COMPILE_RELEASE: bun-v1.4.4
-          OPENCODE_MODELS_SNAPSHOT: ${{ github.workspace }}/.cache/models-catalog/api.json
-          GH_TOKEN: ${{ github.token }}
-
-      - name: Build desktop
+      - name: Build and verify Rune desktop
         working-directory: packages/desktop
-        run: bun run build
-        env:
-          NODE_OPTIONS: --max-old-space-size=4096
-          OPENCODE_SSH_RELEASE_REPOSITORY: ${{ github.repository }}
-
-      - name: Pack desktop
-        working-directory: packages/desktop
-        timeout-minutes: 40
-        run: bun run pack
-
-      # pack.ts leaves the .app unsigned. Apple silicon refuses to run unsigned code, so sign it ad hoc.
-      # The app is not notarized: on first launch, run `xattr -cr OpenCode.app` or allow it in System Settings.
-      - name: Sign ad hoc and zip
         run: |
-          mkdir -p out app
-          tar -xf dist/desktop/opencode-desktop-mac-arm64.app.tar -C app
-          codesign --force --deep --sign - app/*.app
-          ditto -c -k --keepParent app/*.app out/opencode-desktop-mac-arm64.zip
+          mkdir -p "$RUNNER_TEMP/cli" "$RUNNER_TEMP/app" "$GITHUB_WORKSPACE/out"
+          tar -xzf "$RUNNER_TEMP/archives/cli-darwin-arm64.tar.gz" -C "$RUNNER_TEMP/cli"
+          export OPENCODE_RUNE_CLI_BIN="$RUNNER_TEMP/cli/opencode"
+          rustup toolchain install
+          apps/desktop/scripts/set-crate-version.sh "$PWD" "$OPENCODE_RUNE_VERSION"
+          apps/desktop/scripts/build-app.sh "$RUNNER_TEMP/app"
+          app="$RUNNER_TEMP/app/OpenCode.app"
+          codesign --verify --deep --strict "$app"
+          OPENCODE_RUNE_SMOKE_HEADLESS=1 apps/desktop/scripts/smoke-app.sh "$app"
+          ditto -c -k --norsrc --keepParent "$app" "$GITHUB_WORKSPACE/out/opencode-desktop-mac-arm64.zip"
 
       - name: Upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -194,6 +192,7 @@ jobs:
           if-no-files-found: error
 
   publish:
+    if: ${{ !inputs.build_only }}
     needs: [version, build, desktop-mac-arm64]
     runs-on: ubuntu-24.04
     permissions:
