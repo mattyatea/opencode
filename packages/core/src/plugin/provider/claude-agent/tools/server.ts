@@ -18,7 +18,7 @@ export async function make(
   const definitions = tools.map(
     (tool): Tool => ({
       name: ToolNames.short(tool.name),
-      description: ToolNames.description(tool),
+      description: tool.description,
       inputSchema: tool.inputSchema as Tool["inputSchema"],
       // Claude schedules read-only MCP tools concurrently, so each handler matches its own call by name and input.
       // Everything else stays serial, which keeps writes and commands one at a time.

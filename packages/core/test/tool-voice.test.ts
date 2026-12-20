@@ -20,13 +20,15 @@ import { makePluginTestLayer } from "./plugin/fixture"
 
 // The model drain cannot run in a unit test; a prompt only records that its session was woken.
 const active = new Set<Session.ID>()
+const activate = (sessionID: Session.ID) => Effect.sync(() => void active.add(sessionID))
 const execution = Layer.succeed(
   SessionExecution.Service,
   SessionExecution.Service.of({
     active: Effect.sync(() => new Set(active)),
     isActive: (sessionID) => Effect.sync(() => active.has(sessionID)),
     resume: () => Effect.void,
-    wake: (sessionID) => Effect.sync(() => void active.add(sessionID)),
+    poke: activate,
+    wake: activate,
     interrupt: () => Effect.succeed(false),
     awaitIdle: () => Effect.void,
   }),

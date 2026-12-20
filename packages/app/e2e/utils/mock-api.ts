@@ -363,6 +363,7 @@ const Group = HttpApiGroup.make("mock")
   )
   .add(
     HttpApiEndpoint.get("dictationStatus", "/api/experimental/dictation/status", { success: Json }),
+    HttpApiEndpoint.get("federationPeers", "/api/experimental/federation/peer", { success: Json }),
     HttpApiEndpoint.get("preferenceGet", "/api/experimental/preference/:key", {
       params: { key: Preference.Key },
       success: Json,

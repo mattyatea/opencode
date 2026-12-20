@@ -72,6 +72,7 @@ impl Client {
     endpoint!(" `POST /api/experimental/session/:sessionID/wait` (`wait`)", experimental_session_wait, experimental_session_wait_call, empty, (), input: ExperimentalSessionWaitInput);
     endpoint!(" `GET /api/experimental/session/:sessionID/context/usage` (`contextUsage`)", experimental_session_context_usage, experimental_session_context_usage_call, data, ExperimentalSessionContextUsageOutput, input: ExperimentalSessionContextUsageInput);
     endpoint!(" `GET /api/experimental/session/:sessionID/context/raw` (`contextRaw`)", experimental_session_context_raw, experimental_session_context_raw_call, data, ExperimentalSessionContextRawOutput, input: ExperimentalSessionContextRawInput);
+    endpoint!(" `GET /api/experimental/session/:sessionID/asset` (`asset`)", experimental_session_asset, experimental_session_asset_call, json, ExperimentalSessionAssetOutput, input: ExperimentalSessionAssetInput);
     endpoint!(" `POST /api/experimental/session/:sessionID/mcp` (`mcp.message`)", experimental_session_mcp_message, experimental_session_mcp_message_call, json, ExperimentalSessionMcpMessageOutput, input: ExperimentalSessionMcpMessageInput);
     endpoint!(" `GET /api/experimental/session/:sessionID/mcp` (`mcp.stream`)", experimental_session_mcp_stream, experimental_session_mcp_stream_call, empty, (), input: ExperimentalSessionMcpStreamInput);
     endpoint!(" `DELETE /api/experimental/session/:sessionID/mcp` (`mcp.close`)", experimental_session_mcp_close, experimental_session_mcp_close_call, empty, (), input: ExperimentalSessionMcpCloseInput);
@@ -89,6 +90,7 @@ impl Client {
     endpoint!(" `GET /api/model/default` (`default`)", model_default, model_default_call, json, ModelDefaultOutput, input: ModelDefaultInput);
     endpoint!(" `POST /api/experimental/generate/text` (`text`)", experimental_generate_text, experimental_generate_text_call, data, ExperimentalGenerateTextOutput, input: ExperimentalGenerateTextInput);
     endpoint!(" `POST /api/experimental/generate/image` (`image`)", experimental_generate_image, experimental_generate_image_call, data, ExperimentalGenerateImageOutput, input: ExperimentalGenerateImageInput);
+    endpoint!(" `POST /api/experimental/generate/speech` (`speech`)", experimental_generate_speech, experimental_generate_speech_call, binary, bytes::Bytes, input: ExperimentalGenerateSpeechInput);
     endpoint!(" `POST /api/experimental/generate/transcription` (`transcription`)", experimental_generate_transcription, experimental_generate_transcription_call, data, ExperimentalGenerateTranscriptionOutput, input: ExperimentalGenerateTranscriptionInput);
     endpoint!(" `POST /api/experimental/generate/video` (`video.create`)", experimental_generate_video_create, experimental_generate_video_create_call, data, ExperimentalGenerateVideoCreateOutput, input: ExperimentalGenerateVideoCreateInput);
     endpoint!(" `GET /api/experimental/generate/video/:id` (`video.get`)", experimental_generate_video_get, experimental_generate_video_get_call, data, ExperimentalGenerateVideoGetOutput, input: ExperimentalGenerateVideoGetInput);
@@ -296,6 +298,13 @@ impl Client {
         experimental_space_reset_call,
         empty,
         ()
+    );
+    endpoint!(
+        " `POST /api/experimental/location/scratch` (`location.scratch`)",
+        experimental_location_scratch,
+        experimental_location_scratch_call,
+        json,
+        ExperimentalLocationScratchOutput
     );
     endpoint!(" `GET /api/shell` (`list`)", shell_list, shell_list_call, json, ShellListOutput, input: ShellListInput);
     endpoint!(" `POST /api/shell` (`create`)", shell_create, shell_create_call, json, ShellCreateOutput, input: ShellCreateInput);

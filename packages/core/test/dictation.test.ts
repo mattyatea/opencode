@@ -12,6 +12,7 @@ const generate = (reply: Effect.Effect<string, Generate.Error>) =>
   Layer.succeed(
     Generate.Service,
     Generate.Service.of({
+      speech: () => Effect.die("unused"),
       video: {
         start: () => Effect.never,
         status: () => Effect.never,

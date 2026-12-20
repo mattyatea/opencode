@@ -13,6 +13,7 @@ import { CodeModeInstructions } from "../codemode/instructions.js"
 import { CodeModeRepl } from "../codemode/repl.js"
 import { CodeModeTool } from "../codemode/tool.js"
 import { BlobStore } from "../blob-store.js"
+import { Config } from "../config.js"
 import { Database } from "../database/database.js"
 import { Environment } from "../environment/index.js"
 import { FileAccess } from "../file-access.js"
@@ -51,6 +52,7 @@ import { SessionStore } from "./store.js"
 import { ThinkingSignature } from "./thinking-signature.js"
 import { SessionBlob } from "./blob.js"
 import type { AttachmentPaths } from "./runner/to-llm-message.js"
+import { SubagentDepth } from "./subagent-depth.js"
 
 export interface Selection {
   readonly session: SessionSchema.Info
@@ -114,6 +116,11 @@ export interface Interface {
    * run the Session's tools outside a model step, such as `opencode mcp serve`.
    */
   readonly tools: (sessionID: SessionSchema.ID) => Effect.Effect<Omit<Selection, "instructions">, AgentNotFoundError>
+  /** Replay a primary checkpoint without tool or instruction preflight. A skipped native checkpoint returns undefined. */
+  readonly replay: (
+    sessionID: SessionSchema.ID,
+    checkpoint: SessionMessage.ID,
+  ) => Effect.Effect<ReadonlyArray<Message> | undefined, AgentNotFoundError | SessionRunnerModel.Error>
   /** Resolves the model and active history for that selection. */
   readonly load: (selection: Selection) => Effect.Effect<Loaded, SessionRunnerModel.Error>
   /** Sizes the request `load` would send, split into the parts that spend the context window. */
@@ -158,6 +165,7 @@ const layer = Layer.effect(
     const entries = yield* InstructionEntry.Service
     const flags = yield* Flag.Service
     const blobs = yield* BlobStore.Service
+    const config = yield* Config.Service
     const environment = yield* Environment.Service
     const location = yield* Location.Service
     const mcp = yield* Mcp.Service
@@ -187,7 +195,12 @@ const layer = Layer.effect(
     const selectTitle = Effect.fn("SessionContext.selectTitle")(function* (session: SessionSchema.Info) {
       const agent = yield* agents.get(Agent.ID.make("title"))
       if (!agent) return
-      const primary = yield* resolveModel(session, { kind: "title", agent: agent.id }).pipe(
+      // Never use persistent reasoning just to generate a session title.
+      const titleSession =
+        session.model?.variant === "persistent"
+          ? { ...session, model: Model.Ref.make({ id: session.model.id, providerID: session.model.providerID }) }
+          : session
+      const primary = yield* resolveModel(titleSession, { kind: "title", agent: agent.id }).pipe(
         Effect.orElseSucceed(() => undefined),
       )
       const candidate = yield* Effect.gen(function* () {
@@ -221,7 +234,7 @@ const layer = Layer.effect(
       return { agent, primary, selected }
     })
 
-    const current = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
+    const selectSession = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
       const session = yield* store.get(sessionID)
       if (!session) return yield* Effect.die(new Error(`Session not found: ${sessionID}`))
       if (session.location.directory !== location.directory || session.location.workspaceID !== location.workspaceID)
@@ -229,11 +242,15 @@ const layer = Layer.effect(
       return session
     })
 
-    // The agent, policy, and tool snapshot a model request in the Session gets, without its instructions.
-    const selectTools = Effect.fnUntraced(function* (session: SessionSchema.Info) {
-      yield* mcpTools.flush
+    const selectAgent = Effect.fnUntraced(function* (session: SessionSchema.Info) {
       const agent = yield* agents.select(session.agent)
       if (!agent.info) return yield* new AgentNotFoundError({ sessionID: session.id, agent: session.agent ?? agent.id })
+      return { ...agent, info: agent.info }
+    })
+
+    const selectTools = Effect.fnUntraced(function* (session: SessionSchema.Info) {
+      yield* mcpTools.flush
+      const agent = yield* selectAgent(session)
       // Session permissions narrow discovery the same way they narrow the tool snapshot.
       const policy = Permission.Policy.fromRules(agent.info.permissions, session.permissions ?? [])
       const [selected, hasWebSearch, fullCodeMode, replFlag, opencodeApi, agentsFlag, agentsImplementation] =
@@ -259,6 +276,11 @@ const layer = Layer.effect(
         agents: codeModeAgents,
         ...(full && replFlag ? { repl: true, ...(session.parentID !== undefined ? { subagent: true } : {}) } : {}),
       }
+      const available = modelTools({ model: policyModel, websearch: hasWebSearch, fullCodeMode: mode.full })
+      const delegate =
+        !Permission.Policy.isActionDenied(policy, "subagent") &&
+        (yield* SubagentDepth.reached(session, store, config)) === undefined
+      if (!delegate) available.hidden.add("subagent")
       const tools = yield* registry.snapshot(policy, {
         mode,
         services,
@@ -269,14 +291,14 @@ const layer = Layer.effect(
         ).pipe(Context.add(Location.Service, location)),
         agents: agentRunner,
         // An agent that can't run `execute` keeps every tool direct, so give it the flag-off policy.
-        tools: modelTools({ model: policyModel, websearch: hasWebSearch, fullCodeMode: mode.full }),
+        tools: available,
       })
-      return { agent: { ...agent, info: agent.info }, policy, mode, tools }
+      return { agent: { ...agent, info: agent.info }, policy, delegate, mode, tools }
     })
 
     const select = Effect.fn("SessionContext.select")(function* (sessionID: SessionSchema.ID) {
-      const session = yield* current(sessionID)
-      const { agent, policy, mode, tools } = yield* selectTools(session)
+      const session = yield* selectSession(sessionID)
+      const { agent, policy, delegate, mode, tools } = yield* selectTools(session)
       const cwd = yield* sessionCwd.current(session.id)
       const loaded = yield* Effect.all(
         {
@@ -300,10 +322,7 @@ const layer = Layer.effect(
         // the date and environment, which vary by day and directory.
         instructions: Instructions.combine([
           CodeModeInstructions.make(tools.codeModeCatalog),
-          CodeModeAgents.instructions(
-            mode.agents && tools.codeModeCatalog !== undefined,
-            !Permission.Policy.isActionDenied(policy, "subagent"),
-          ),
+          CodeModeAgents.instructions(mode.agents && tools.codeModeCatalog !== undefined, delegate),
           loaded.mcp,
           loaded.references,
           loaded.skills,
@@ -328,34 +347,46 @@ const layer = Layer.effect(
       return SessionBlob.attachmentPaths(blobs, messages)
     })
 
-    const load = Effect.fn("SessionContext.load")(function* (selection: Selection) {
-      const model = yield* resolveModel(selection.session, { kind: "primary", agent: selection.agent.id })
-      const history = yield* SessionHistory.entriesForRunner(
-        db,
-        selection.session.id,
-        selection.instructions,
-        model,
-      )
+    const primary = Effect.fnUntraced(function* (
+      session: SessionSchema.Info,
+      agent: Selection["agent"],
+      instructions?: Instructions.List,
+    ) {
+      const model = yield* resolveModel(session, { kind: "primary", agent: agent.id })
+      const history = yield* SessionHistory.entriesForRunner(db, session.id, instructions, model)
       const messages = history.entries.map((entry) => entry.message)
+      return { model, initial: history.initial, messages, attachmentPaths: yield* attachmentPaths(messages) }
+    })
+
+    const replay = Effect.fn("SessionContext.replay")(function* (
+      sessionID: SessionSchema.ID,
+      checkpoint: SessionMessage.ID,
+    ) {
+      const session = yield* selectSession(sessionID)
+      const agent = yield* selectAgent(session)
+      const loaded = yield* primary(session, agent)
+      if (loaded.messages[0]?.id !== checkpoint) return
+      return SessionModelRequest.replay(loaded).messages
+    })
+
+    const load = Effect.fn("SessionContext.load")(function* (selection: Selection) {
       return {
         session: selection.session,
         agent: selection.agent,
-        model,
-        initial: history.initial,
-        messages,
         tools: selection.tools,
-        attachmentPaths: yield* attachmentPaths(messages),
+        ...(yield* primary(selection.session, selection.agent, selection.instructions)),
       }
     })
 
     return Service.of({
       select,
       tools: Effect.fn("SessionContext.tools")(function* (sessionID: SessionSchema.ID) {
-        const session = yield* current(sessionID)
+        const session = yield* selectSession(sessionID)
         const { agent, tools } = yield* selectTools(session)
         return { session, agent, tools }
       }),
       load,
+      replay,
       attachmentPaths,
       breakdown: Effect.fn("SessionContext.breakdown")(function* (sessionID) {
         const selection = yield* select(sessionID)
@@ -655,6 +686,7 @@ export const node = makeLocationNode({
     BlobStore.node,
     CodeModeAgents.node,
     CodeModeApi.node,
+    Config.node,
     Model.node,
     Database.node,
     Environment.node,

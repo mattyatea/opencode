@@ -23,6 +23,7 @@ const wakes: Session.ID[] = []
 const execution = Layer.succeed(
   SessionExecution.Service,
   SessionExecution.Service.of({
+    poke: (sessionID) => Effect.sync(() => void wakes.push(sessionID)),
     active: Effect.sync(() => new Set<Session.ID>()),
     isActive: () => Effect.succeed(false),
     resume: () => Effect.void,

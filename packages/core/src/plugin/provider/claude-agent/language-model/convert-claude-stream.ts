@@ -34,7 +34,11 @@ export function make(tools: readonly LanguageModelV3FunctionTool[]) {
         {
           type: "error",
           error: new AIError({
-            reason: new AIError.QuotaExceeded({ message: error.message, retryAfterMs: error.retryAfterMs }),
+            reason: new AIError.QuotaExceeded({
+              message: error.message,
+              retryAfterMs: error.retryAfterMs,
+              body: error.body,
+            }),
           }),
         },
       ]

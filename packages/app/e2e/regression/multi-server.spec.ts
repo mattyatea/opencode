@@ -124,6 +124,13 @@ const reply = (sessionID: string, permissionID: string) => ({
   body: { decision: "once" },
 })
 
+test("a running remote session offers dictation from the app's own server", async ({ page }) => {
+  await setup(page, { tabs: [], a: { dictation: true } })
+  await page.goto(sessionHref(sessionB.id, REMOTE_SERVER))
+  await expectSessionTitle(page, sessionB.title)
+  await expect(page.getByRole("button", { name: "Dictate", exact: true })).toBeEnabled()
+})
+
 test("settings opened from a remote session sweep every server and keep the remote scope", async ({ page }) => {
   // Server A has no tab and is never visited: its pending request proves one toggle sweeps every connected server.
   const view = await setup(page, { tabs: [], a: { permissions: [pending("permission-pending-a", sessionA.id)] } })

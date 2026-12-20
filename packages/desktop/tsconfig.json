@@ -19,6 +19,6 @@
     "types": ["vite/client", "node", "electron"]
   },
   "references": [{ "path": "../app" }],
-  "include": ["src", "perf", "package.json"],
+  "include": ["src", "perf/startup.bench.ts", "package.json"],
   "exclude": ["src/**/*.test.ts"]
 }

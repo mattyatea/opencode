@@ -31,17 +31,19 @@ import { makePluginTestLayer } from "./plugin/fixture"
 // really asked the process-global execution service to start the newly created session.
 const wakes: Session.ID[] = []
 const active = new Set<Session.ID>()
+const activate = (sessionID: Session.ID) =>
+      Effect.sync(() => {
+        wakes.push(sessionID)
+        active.add(sessionID)
+      })
 const execution = Layer.succeed(
   SessionExecution.Service,
   SessionExecution.Service.of({
     active: Effect.sync(() => new Set(active)),
     isActive: (sessionID) => Effect.sync(() => active.has(sessionID)),
     resume: () => Effect.void,
-    wake: (sessionID) =>
-      Effect.sync(() => {
-        wakes.push(sessionID)
-        active.add(sessionID)
-      }),
+    poke: activate,
+    wake: activate,
     interrupt: () => Effect.succeed(false),
     awaitIdle: () => Effect.void,
   }),

@@ -1,6 +1,7 @@
 export * as ToolOutput from "./tool-output.js"
 
 import path from "path"
+import { isUtf8 } from "node:buffer"
 import type { Tool } from "./tool.js"
 import { Context, Duration, Effect, Layer, Queue } from "effect"
 import { makeGlobalNode, makeLocationNode } from "@opencode/util/effect/app-node"
@@ -80,7 +81,25 @@ const layer = Layer.effect(
       }),
     })
 
+    const write = Effect.fnUntraced(function* (text: string) {
+      const file = path.join(directory, fileName())
+      const failure = yield* fs.ensureDir(directory).pipe(
+        Effect.andThen(fs.writeFileString(file, text)),
+        Effect.tap(() => Effect.sync(sweeper.wake)),
+        Effect.as(undefined),
+        Effect.catch((error) =>
+          Effect.logWarning("failed to save full tool output", { file, cause: error }).pipe(Effect.as(describe(error))),
+        ),
+      )
+      return {
+        file,
+        failure,
+        saved: failure === undefined ? `full output saved to ${file}` : `full output could not be saved: ${failure}`,
+      }
+    })
+
     const truncate = Effect.fnUntraced(function* (result: Result) {
+      if (result.metadata?.truncated !== undefined) return result
       const content = result.content
       // A line break joins text parts unless the text before already ends in one.
       const text = content.reduce(
@@ -95,82 +114,29 @@ const layer = Layer.effect(
       const limits = state.get()
       const totalLines = countLines(text)
       if (totalLines <= limits.maxLines && Buffer.byteLength(text, "utf-8") <= limits.maxBytes)
-        return result.metadata?.truncated !== undefined
-          ? result
-          : { ...result, metadata: { ...result.metadata, truncated: false } }
-
-      // Keep both ends: failures in test and build logs usually come last, and the shell tool's own tail view ends
-      // with its truncation notice and exit status. The tail takes whole last lines within half the budget; the head
-      // gets the rest and is cut once, at the line or byte limit, so a line too long for the space left shows its start.
-      const tail = lastLines(text, Math.floor(limits.maxLines / 2), limits.maxBytes / 2)
-      const end = Math.min(
-        afterLines(text, limits.maxLines - tail.lines),
-        // The line break joining the two ends counts too.
-        byteBoundary(text, limits.maxBytes - tail.bytes - (tail.lines > 0 ? 1 : 0)),
-        tail.start,
-      )
-      // The preview never ends on a line break.
-      const head = text.slice(0, text.endsWith("\r\n", end) ? end - 2 : text.endsWith("\n", end) ? end - 1 : end)
-      // Counted before the final line break is stripped, so a blank last line still counts.
-      const headLines = countLines(text.slice(0, end))
-      const omitted = tail.lines > 0 ? tail.start - end : text.length - head.length
-      const lastLineCut =
-        headLines > 0 && omitted > 0 && !text.startsWith("\n", head.length) && !text.startsWith("\r\n", head.length)
-      const previous = result.metadata?.outputPath
-      const retained = typeof previous === "string" && (yield* fs.exists(previous).pipe(Effect.orDie))
-      const file = retained ? previous : path.join(directory, fileName())
-      const failure = retained
-        ? undefined
-        : yield* fs.ensureDir(directory).pipe(
-            Effect.andThen(fs.writeFileString(file, text)),
-            Effect.tap(() => Effect.sync(sweeper.wake)),
-            Effect.as(undefined),
-            Effect.catch((error) =>
-              Effect.logWarning("failed to save full tool output", { file, cause: error }).pipe(
-                Effect.as(describe(error)),
-              ),
-            ),
-          )
-      const ranges = [
-        ...(headLines > 0 ? [`1-${headLines}`] : []),
-        ...(tail.lines > 0 ? [`${totalLines - tail.lines + 1}-${totalLines}`] : []),
-      ]
-      const cut = !lastLineCut ? "" : tail.lines > 0 ? ` (line ${headLines} cut)` : " (last line cut)"
-      const marker = `[showing ${ranges.length > 0 ? `lines ${ranges.join(" and ")}` : "0 lines"} of ${totalLines}${cut}; ${
-        failure === undefined ? `full output saved to ${file}` : `full output could not be saved: ${failure}`
-      }]`
-      const tailStart = tail.lines > 0 ? tail.start : Infinity
-      const bounded: Tool.Content[] = []
-      // Offset of each text item in `text`, which joins them with a line break unless the text before ends in one.
-      let start = 0
-      let separator = false
-      let marked = false
-      for (const item of content) {
-        if (item.type === "file") {
-          bounded.push(item)
-          continue
-        }
-        const offset = start + (separator ? 1 : 0)
-        start = offset + item.text.length
-        if (item.text !== "") separator = !item.text.endsWith("\n")
-        if ((!marked && start <= head.length) || offset >= tailStart) {
-          bounded.push(item)
-          continue
-        }
-        if (!marked) {
-          const before = item.text.slice(0, Math.max(0, head.length - offset))
-          if (before) bounded.push({ ...item, text: before })
-          bounded.push({ type: "text", text: marker })
-          marked = true
-        }
-        const after = start > tailStart ? item.text.slice(tailStart - offset) : ""
-        if (after) bounded.push({ ...item, text: after })
-      }
-      if (!marked) bounded.push({ type: "text", text: marker })
+        return { ...result, metadata: { ...result.metadata, truncated: false } }
+      const saved = yield* write(text)
+      const bytes = Buffer.from(text, "utf-8")
+      const ends = keepEnds(bytes, bytes, 0, bytes.length, limits.maxBytes, limits.maxLines)
+      const shown = [ends.start.toString("utf-8"), cutNote(ends, totalLines, saved.saved), ends.end.toString("utf-8")]
+        .filter((part) => part !== "")
+        .map((part) => part.replace(/\r?\n$/, ""))
+        .join("\n\n")
+      // The text parts become one, where the first was; files keep their places.
+      const first = content.findIndex((item) => item.type === "text")
       return {
         ...result,
-        content: bounded,
-        metadata: { ...result.metadata, truncated: true, ...(failure === undefined && { outputPath: file }) },
+        content:
+          first === -1
+            ? [...content, { type: "text" as const, text: shown }]
+            : content.flatMap((item, index): Tool.Content[] =>
+                item.type !== "text" ? [item] : index === first ? [{ ...item, text: shown }] : [],
+              ),
+        metadata: {
+          ...result.metadata,
+          truncated: true,
+          ...(saved.failure === undefined && { outputPath: saved.file }),
+        },
       }
     })
 
@@ -225,28 +191,6 @@ export const node = makeLocationNode({
   deps: [FSUtil.node, Global.node, cleanupNode],
 })
 
-/**
- * The whole last lines of `text` that fit the budget, never its first line: where they start, how many, and their size
- * without the final line break.
- */
-function lastLines(text: string, maxLines: number, maxBytes: number) {
-  const end = text.endsWith("\r\n") ? text.length - 2 : text.endsWith("\n") ? text.length - 1 : text.length
-  let start = text.length
-  let lines = 0
-  let bytes = 0
-  for (let cursor = end; lines < maxLines && cursor > 0; ) {
-    const lineStart = text.lastIndexOf("\n", cursor - 1) + 1
-    if (lineStart === 0) break
-    const size = Buffer.byteLength(text.slice(lineStart, cursor), "utf-8") + (lines > 0 ? 1 : 0)
-    if (bytes + size > maxBytes) break
-    start = lineStart
-    lines++
-    bytes += size
-    cursor = lineStart - 1
-  }
-  return { start, lines, bytes }
-}
-
 /** How many lines `text` has, not counting an empty one after a final line break. Counts without splitting. */
 function countLines(text: string) {
   if (text === "") return 0
@@ -256,31 +200,108 @@ function countLines(text: string) {
   return count
 }
 
-/** Where the line after the first `count` lines starts, or the end of `text`. */
-function afterLines(text: string, count: number) {
-  let index = 0
-  for (let line = 0; line < count; line++) {
-    const next = text.indexOf("\n", index)
-    if (next === -1) return text.length
-    index = next + 1
+/** Find a UTF-8 character crossing this byte offset. A valid prefix at a live EOF has no end yet. */
+export function splitCharacter(bytes: Buffer, cut: number, running: boolean) {
+  for (let start = cut - 1; start >= Math.max(0, cut - 3); start--) {
+    const lead = bytes[start]
+    if ((lead & 0xc0) === 0x80) continue
+    if (lead < 0xc2 || lead > 0xf4) return
+    const end = start + (lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4)
+    if (end <= cut) return
+    const char = bytes.subarray(start, end)
+    if (end <= bytes.length) return isUtf8(char) ? { start, end } : undefined
+    if (running && new TextDecoder().decode(char, { stream: true }) === "") return { start, end: undefined }
+    return
   }
-  return index
 }
 
-const encoder = new TextEncoder()
-const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" })
+export function formatSize(bytes: number) {
+  const kb = bytes / 1024
+  if (kb < 1) return bytes === 1 ? "1 byte" : `${bytes} bytes`
+  return kb > 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${Math.round(kb)} KB`
+}
 
-/** The longest start of `text` that fits in `budget` UTF-8 bytes without splitting a character, emoji included. */
-function byteBoundary(text: string, budget: number) {
-  // encodeInto only encodes what fits in the buffer, and stops at a whole code point.
-  const index = encoder.encodeInto(text, new Uint8Array(Math.max(0, budget))).read
-  if (index === text.length || index === 0) return index
-  const before = text.charCodeAt(index - 1)
-  const after = text.charCodeAt(index)
-  // Two ASCII characters always have a boundary between them, except the two halves of \r\n.
-  if (before < 0x80 && after < 0x80) return before === 13 && after === 10 ? index - 1 : index
-  // Otherwise back off to the start of the grapheme the cut is in. A line break always ends one, so segmenting from the
-  // start of the line keeps flag pairs and long emoji sequences exact; one code point past the cut gives the context.
-  const start = text.lastIndexOf("\n", index - 1) + 1
-  return start + (graphemes.segment(text.slice(start, index + 2)).containing(index - start)?.index ?? index - start)
+/**
+ * The start and end of an output too long for the limits, each up to half of both. `head` holds its first bytes and
+ * `tail` its last ones from `tailFrom`.
+ */
+export function keepEnds(
+  head: Buffer,
+  tail: Buffer,
+  tailFrom: number,
+  size: number,
+  maxBytes: number,
+  maxLines: number,
+) {
+  const headSize = Math.min(size, Math.ceil(maxBytes / 2))
+  const tailStart = Math.max(0, size - Math.floor(maxBytes / 2))
+  const start = head.subarray(0, startEnd(head, headSize, Math.ceil(maxLines / 2), headSize === size, tailStart))
+  const from = endStart(tail, tailStart - tailFrom, Math.floor(maxLines / 2))
+  const end = tail.subarray(from)
+  // Whether the end starts inside a line, part of which was cut.
+  const endCutsLine = end.length > 0 && tailFrom + from > 0 && tail[from - 1] !== 10
+  return { start, end, endCutsLine, cut: Math.max(0, size - start.length - end.length) }
+}
+
+/**
+ * "[lines 1001-2000 of 3000 cut (10 KB); …]", "part of …" when a cut falls inside a line, or only the size when the
+ * line count is unknown.
+ */
+export function cutNote(ends: ReturnType<typeof keepEnds>, total: number | undefined, saved: string) {
+  const size = formatSize(ends.cut)
+  if (total === undefined) return `[${size} cut; ${saved}]`
+  const first = newlinesIn(ends.start) + 1
+  const endLines = newlinesIn(ends.end) + (ends.end.length > 0 && ends.end.at(-1) !== 10 ? 1 : 0)
+  const last = total - endLines + (ends.endCutsLine ? 1 : 0)
+  const partly = (ends.start.length > 0 && ends.start.at(-1) !== 10) || ends.endCutsLine
+  const range = first === last ? `line ${first}` : `lines ${first}-${last}`
+  return `[${partly ? "part of " : ""}${range} of ${total} cut (${size}); ${saved}]`
+}
+
+export function newlinesIn(bytes: Buffer) {
+  let count = 0
+  for (let index = bytes.indexOf(10); index !== -1; index = bytes.indexOf(10, index + 1)) count++
+  return count
+}
+
+// Where the kept start of an output ends: after its first `count` lines, within `limit` bytes of `bytes`. A longer start
+// ends after a line break, or a whole character when that would drop more than half of it. `tailStart` is where the
+// kept end can start, so a line break just past the limit can join the start without overlapping it.
+function startEnd(bytes: Buffer, limit: number, count: number, whole: boolean, tailStart: number) {
+  const bound = Math.min(limit, bytes.length)
+  if (bound <= 0) return 0
+  let end = 0
+  for (let line = 0; line < count; line++) {
+    const next = bytes.indexOf(10, end)
+    if (next === -1 || next >= bound) {
+      if (whole) return bound
+      if (bytes[bound] === 10 && bound + 1 < tailStart) return bound + 1
+      const lineEnd = bytes.lastIndexOf(10, bound - 1) + 1
+      if (lineEnd > bound / 2) return lineEnd
+      if (bytes[bound - 1] === 13 && bytes[bound] === 10) return bound - 1
+      return splitCharacter(bytes, bound, false)?.start ?? bound
+    }
+    end = next + 1
+  }
+  return end
+}
+
+// Where the kept end of an output starts, at `from` or later in `bytes`: before its last `count` lines. A longer end
+// starts after a line break, or a whole character when that would drop more than half of it.
+function endStart(bytes: Buffer, from: number, count: number) {
+  const minFrom = Math.min(Math.max(0, from), bytes.length)
+  if (count === 0 || minFrom >= bytes.length) return bytes.length
+  let start = bytes.length - (bytes.at(-1) === 10 ? 1 : 0)
+  for (let line = 0; line < count; line++) {
+    const previous = start > 0 ? bytes.lastIndexOf(10, start - 1) : -1
+    if (previous < minFrom - 1) {
+      if (minFrom === 0 || bytes[minFrom - 1] === 10) return minFrom
+      const lineStart = bytes.indexOf(10, minFrom) + 1
+      if (lineStart > 0 && lineStart < bytes.length && lineStart - minFrom < (bytes.length - minFrom) / 2)
+        return lineStart
+      return splitCharacter(bytes, minFrom, false)?.end ?? minFrom
+    }
+    start = previous
+  }
+  return start + 1
 }

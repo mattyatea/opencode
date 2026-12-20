@@ -1,16 +1,15 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
   "name": "@opencode/plugin",
-  "version": "2.5.1",
+  "version": "2.6.4",
   "type": "module",
   "license": "MIT",
   "scripts": {
     "test": "bun test --only-failures",
     "typecheck": "bun check --no-script",
     "typecheck:tsc": "tsc --noEmit",
-    "build": "tsc -p tsconfig.build.json",
-    "pack": "bun run script/pack.ts",
-    "generate": "bun script/icon-name.ts"
+    "build": "bun run script/sync-gui-types.ts && tsc -p tsconfig.build.json",
+    "pack": "bun run script/pack.ts"
   },
   "exports": {
     ".": "./src/promise/index.ts",
@@ -28,7 +27,11 @@
     "./gui/updater": "./src/gui/updater.ts",
     "./gui/vite": "./src/gui/vite.ts",
     "./gui/*": null,
-    "./*": "./src/*.ts"
+    "./*": "./src/*.ts",
+    "./gui-experimental/tsconfig.json": "./gui-experimental/tsconfig.json",
+    "./gui-experimental/plugin.schema.json": "./gui-experimental/plugin.schema.json",
+    "./gui-experimental/opencode.d.ts": "./gui-experimental/opencode.d.ts",
+    "./gui-experimental/types/*": "./gui-experimental/types/*"
   },
   "imports": {
     "#plugin-source": {
@@ -38,7 +41,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "gui-experimental"
   ],
   "dependencies": {
     "@ai-sdk/provider": "3.0.19",

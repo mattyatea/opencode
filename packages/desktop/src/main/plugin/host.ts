@@ -94,7 +94,7 @@ type Loaded = {
  * activation.
  */
 type ListedPlugin = {
-  readonly bundle: PluginGuiBundle
+  readonly bundle: Extract<PluginGuiBundle, { code: string }>
   readonly loaded:
     | { readonly ok: true; readonly value: Awaited<ReturnType<typeof evaluateMain>> }
     | { readonly ok: false; readonly cause: unknown }
@@ -619,6 +619,7 @@ export function createHost(input: {
     )
 
     if (!bundle) return previous && ([id, previous] as const)
+    if (!("code" in bundle)) return void parts.unsupported.add(id)
 
     if (previous?.bundle.revision === bundle.revision) return [id, previous] as const
 

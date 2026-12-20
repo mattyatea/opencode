@@ -58,6 +58,7 @@ export function mockSharedPreferences() {
 }
 
 export interface MockServerConfig {
+  dictation?: boolean
   preferences?: ReturnType<typeof mockSharedPreferences>
   server?: string
   // The machine name `/api/info` reports; omitted like a server that predates it.
@@ -1317,7 +1318,9 @@ function mockHandlers(
           }),
         // Like the server, which also answers 204 for a shell that already ended.
         shellRemove: () => noContent,
-        dictationStatus: () => Effect.succeed({ data: { available: false, reason: "unsupported" } }),
+        federationPeers: () => Effect.succeed({ data: [] }),
+        dictationStatus: () =>
+          Effect.succeed({ data: config.dictation ? { available: true } : { available: false, reason: "unsupported" } }),
         preferenceGet: (ctx) => Effect.succeed({ data: preferences.get(ctx.params.key) ?? null }),
         preferenceSet: (ctx) =>
           Effect.sync(() => {

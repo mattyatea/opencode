@@ -1,14 +1,14 @@
-import { createMemo, createResource, createSignal, onCleanup, Show, untrack } from "solid-js"
+import { createMemo, createSignal, onCleanup, Show, untrack } from "solid-js"
 import { Tooltip } from "@opencode/ui/tooltip"
 import type { ComposerEditorModel } from "@/composer/editor/interaction"
 import { useLanguage } from "@/runtime/i18n/language"
-import { useServerSDK } from "@/runtime/server/client"
 import { useSettings } from "@/settings/model"
 import { errorMessage } from "@/shell/layout/helpers"
 import { showToast } from "@/shell/notifications/toast"
 import { createTextRange } from "@/composer/editor/dom"
 import { encodeChunks, level, RATE, toPcm16 } from "./pcm"
 import { DictationWriter } from "./transcript"
+import { useDictationTarget } from "./target"
 import "./dictation.css"
 
 /**
@@ -31,15 +31,8 @@ type Phase = "idle" | "preparing" | "listening" | "finishing" | "cleaning"
  */
 export function ComposerDictation(props: { controller: ComposerEditorModel }) {
   const language = useLanguage()
-  const sdk = useServerSDK()
+  const target = useDictationTarget()
   const settings = useSettings()
-  const api = () => sdk.api.experimental.dictation
-
-  const [status] = createResource(() =>
-    api()
-      .status()
-      .catch(() => undefined),
-  )
 
   const [phase, setPhase] = createSignal<Phase>("idle")
   const [meter, setMeter] = createSignal(0)
@@ -66,6 +59,10 @@ export function ComposerDictation(props: { controller: ComposerEditorModel }) {
   }
 
   const start = async () => {
+    // Keep prepare, partials, final transcription and cancellation on the same server for this recording.
+    const destination = target()
+    if (!destination?.status?.available) return
+    const api = destination.sdk.api.experimental.dictation
     const controller = props.controller
     const draft = controller.draft()
     const id = `${Date.now().toString(36)}:${Math.random().toString(36).slice(2)}`
@@ -76,7 +73,7 @@ export function ComposerDictation(props: { controller: ComposerEditorModel }) {
     setPhase("preparing")
 
     const stream = await navigator.mediaDevices
-      .getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } })
+      ?.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } })
       .catch(() => undefined)
 
     if (!stream) {
@@ -156,7 +153,7 @@ export function ComposerDictation(props: { controller: ComposerEditorModel }) {
     const partial = async () => {
       if (progress.busy || progress.ended || phase() !== "listening") return
       progress.busy = true
-      await api()
+      await api
         .transcribe({ session: id, audio: take(), final: false, language: spoken })
         .then((result) => {
           if (!progress.ended) writePartial(result)
@@ -175,7 +172,7 @@ export function ComposerDictation(props: { controller: ComposerEditorModel }) {
       if (progress.ended) return
       progress.ended = true
       release()
-      void api()
+      void api
         .cancel({ session: id })
         .catch(() => undefined)
       reset()
@@ -196,7 +193,7 @@ export function ComposerDictation(props: { controller: ComposerEditorModel }) {
       // Let a running partial pass land first, so the final pass gets the remaining audio in order.
       while (progress.busy) await new Promise((resolve) => setTimeout(resolve, 20))
 
-      const final = await api()
+      const final = await api
         .transcribe({ session: id, audio: take(), final: true, language: spoken })
         .catch((error: unknown) => {
           fail(error)
@@ -214,7 +211,7 @@ export function ComposerDictation(props: { controller: ComposerEditorModel }) {
       // Cleanup rewrites the whole transcript, so it must not run once the user has changed any of it.
       if (cleanup && final.text.trim() && !writer.edited) {
         setPhase("cleaning")
-        await api()
+        await api
           .cleanup({
             text: final.text,
             model: cleanupModel(),
@@ -243,7 +240,7 @@ export function ComposerDictation(props: { controller: ComposerEditorModel }) {
     state.stop = stop
     state.abort = abort
 
-    await api()
+    await api
       .prepare()
       .then(
         () => {
@@ -307,7 +304,7 @@ export function ComposerDictation(props: { controller: ComposerEditorModel }) {
 
   return (
     // Reading the status only once it has loaded keeps the session view from suspending while it is requested.
-    <Show when={status.state === "ready" && status()?.available}>
+    <Show when={target()?.status?.available || phase() !== "idle"}>
       <div data-component="composer-dictation" class="composer-dictation">
         <Show when={phase() === "listening" && cleanupButton()}>
           <Tooltip placement="top" value={language.t("composer.dictation.cleanup")}>

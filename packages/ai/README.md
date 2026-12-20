@@ -691,9 +691,9 @@ Embedding models turn each value into a vector, returned in value order.
 <!-- example: media/embeddings#embeddings -->
 
 ```ts
-// `ai` is the default client from "@opencode/ai", or one from `AI.make()`.
 import { openai } from "@opencode/ai/providers"
 
+// `ai` is the default client from "@opencode/ai", or one from `AI.make()`.
 const response = await ai.embedding.generate({
   model: openai().embedding("text-embedding-3-small"),
   values: ["I was charged twice.", "How do I reset my password?"],
@@ -1472,7 +1472,7 @@ same and emits `generation-progress` events, then one `video` event per video an
 To manage the job yourself, `start` submits it and returns `{ id }` at once, and the caller decides when to read its
 `status`, fetch its `result`, or `cancel` it. Every call after `start` takes the model and the job's `id`, the
 provider's job ID as a string you can store and read back from another process, so recovering after a restart is the
-same call as a normal status read. Models come from the video APIs of the `xai`, `openrouter`, `volcengine`, `byteplus`, `minimax`, `google`, and
+same call as a normal status read. Models come from the video APIs of the `xai`, `openrouter`, `volcengine`, `byteplus`, `minimax`, `google`, `meta`, and
 `opencode` providers (`provider.video(id)` and so on). `duration` must be a positive finite number (`> 0`), else the
 request fails with `InvalidRequest` before sending.
 
@@ -1616,7 +1616,8 @@ const bytes = await ai.bytes(videos[0])
 
 Speech (text-to-speech) is one request whose response is parsed incrementally, so every route supports both
 `ai.speech.generate` (the whole file) and `ai.speech.stream` (audio chunks as they arrive). Models come from the speech
-APIs of the `openai`, `google`, `googleVertex`, `elevenlabs`, `cartesia`, `deepgram`, and `openaiCompatible` providers.
+APIs of the `openai`, `google`, `googleVertex`, `elevenlabs`, `cartesia`, `deepgram`, `xai`, and `openaiCompatible` providers,
+and of `opencode`, whose speech models all speak OpenAI's speech API at OpenCode's inference.
 Common fields (`voice`, `format`, `speed`, `language`, `instructions`, `timestamps`) lower natively or fail with a
 typed `AIError` before any network call; `speed` must be a positive finite number (`> 0`), and provider-native controls
 live under `native`, inferred from the selected model. Streams emit `audio-delta` events (interleaved with `timestamps`
@@ -1669,6 +1670,11 @@ Provider notes:
 - **Deepgram** Aura's voice is the model id (`aura-2-thalia-en`), so `voice` and `language` fail typed. `format`
   and `native` lower to query parameters (`encoding`, `container`, `sample_rate`, `bit_rate`); `pcm` is
   `linear16` without a container. Auth is `Authorization: Token <DEEPGRAM_API_KEY>`.
+- **xAI** speaks through `POST /v1/tts`, which takes no model. `voice` is the `voice_id` (`eve` when unset) and
+  `language` is required by xAI, so it defaults to `auto`. `format` is the `output_format` codec (`mp3`, `wav`, `pcm`,
+  `mulaw`, `alaw`), at 24 kHz unless `native.sampleRate` names another; `native.bitRate` sets MP3's. Inline speech
+  tags such as `[laugh]` pass through in the text. `timestamps: true` returns character-level timing from the JSON
+  document xAI answers with then. `instructions` is not supported, and no usage is reported.
 
 The promise client mirrors the Effect API; `ai.speech.stream` is an `AsyncIterable`.
 
@@ -2388,7 +2394,7 @@ const defined = opencode().model("claude-opus-5-5", { api: "messages", limits: {
 const fresh = opencode().model("claude-opus-6", { api: "messages" }) // not bundled yet
 ```
 
-`bun script/catalog.ts [path-or-url]` regenerates `src/providers/catalog/*.json` from models.dev's v2 catalog.
+`bun run catalog [path-or-url]` (or `bun script/catalog.ts [path-or-url]`) regenerates `src/providers/catalog/*.json` and syncs the Rust copies in `packages/ai-rs/crates/opencode-ai/catalog/*.json` from models.dev's v2 catalog.
 
 ## Provider options & HTTP overlays
 

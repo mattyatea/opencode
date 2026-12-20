@@ -310,6 +310,13 @@ pub struct VeniceOptions {
         skip_serializing_if = "Option::is_none"
     )]
     pub venice_parameters: Option<Value>,
+    /// Wire option `prompt_cache_key`.
+    #[serde(
+        rename = "promptCacheKey",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub prompt_cache_key: Option<String>,
     /// Wire option `prompt_cache_retention`.
     #[serde(
         rename = "promptCacheRetention",
@@ -401,6 +408,12 @@ impl VeniceOptions {
     /// Set `venice_parameters`.
     pub fn venice_parameters(mut self, params: Value) -> Self {
         self.venice_parameters = Some(params);
+        self
+    }
+
+    /// Set `prompt_cache_key`.
+    pub fn prompt_cache_key(mut self, key: impl Into<String>) -> Self {
+        self.prompt_cache_key = Some(key.into());
         self
     }
 
@@ -1790,6 +1803,8 @@ pub enum VideoProviderOptions {
     Seedance(Box<crate::protocols::seedance_video::SeedanceVideoOptions>),
     /// Typed options for `OpenRouter`.
     OpenRouter(crate::protocols::openrouter_video::OpenRouterVideoOptions),
+    /// Typed options for `Meta`.
+    Meta(crate::protocols::meta_video::MetaVideoOptions),
 }
 
 #[cfg(feature = "video")]
@@ -1801,6 +1816,7 @@ impl VideoProviderOptions {
             Self::MiniMax(_) => protocol_id == "minimax-video",
             Self::Seedance(_) => protocol_id == "seedance-video",
             Self::OpenRouter(_) => protocol_id == "openrouter-video",
+            Self::Meta(_) => protocol_id == "meta-video",
         };
         if valid {
             return Ok(());
@@ -1815,6 +1831,7 @@ impl VideoProviderOptions {
             Self::MiniMax(o) => serialize_options(o),
             Self::Seedance(o) => serialize_options(o.as_ref()),
             Self::OpenRouter(o) => serialize_options(o),
+            Self::Meta(o) => serialize_options(o),
         }
     }
 }
@@ -1851,6 +1868,12 @@ impl From<crate::protocols::openrouter_video::OpenRouterVideoOptions> for VideoP
         Self::OpenRouter(o)
     }
 }
+#[cfg(feature = "video")]
+impl From<crate::protocols::meta_video::MetaVideoOptions> for VideoProviderOptions {
+    fn from(o: crate::protocols::meta_video::MetaVideoOptions) -> Self {
+        Self::Meta(o)
+    }
+}
 
 /// Closed, protocol-validated per-provider options for [`crate::SpeechRequest`].
 #[cfg(feature = "speech")]
@@ -1867,6 +1890,8 @@ pub enum SpeechProviderOptions {
     Cartesia(crate::protocols::cartesia_speech::CartesiaSpeechOptions),
     /// Typed options for `Deepgram`.
     Deepgram(crate::protocols::deepgram_speech::DeepgramSpeechOptions),
+    /// Typed options for `Xai`.
+    Xai(crate::protocols::xai_speech::XaiSpeechOptions),
 }
 
 #[cfg(feature = "speech")]
@@ -1878,6 +1903,7 @@ impl SpeechProviderOptions {
             Self::ElevenLabs(_) => protocol_id == "elevenlabs-speech",
             Self::Cartesia(_) => protocol_id == "cartesia-speech",
             Self::Deepgram(_) => protocol_id == "deepgram-speech",
+            Self::Xai(_) => protocol_id == "xai-speech",
         };
         if valid {
             return Ok(());
@@ -1892,6 +1918,7 @@ impl SpeechProviderOptions {
             Self::ElevenLabs(o) => serialize_options(o),
             Self::Cartesia(o) => serialize_options(o),
             Self::Deepgram(o) => serialize_options(o),
+            Self::Xai(o) => serialize_options(o),
         }
     }
 }
@@ -1924,6 +1951,12 @@ impl From<crate::protocols::cartesia_speech::CartesiaSpeechOptions> for SpeechPr
 impl From<crate::protocols::deepgram_speech::DeepgramSpeechOptions> for SpeechProviderOptions {
     fn from(o: crate::protocols::deepgram_speech::DeepgramSpeechOptions) -> Self {
         Self::Deepgram(o)
+    }
+}
+#[cfg(feature = "speech")]
+impl From<crate::protocols::xai_speech::XaiSpeechOptions> for SpeechProviderOptions {
+    fn from(o: crate::protocols::xai_speech::XaiSpeechOptions) -> Self {
+        Self::Xai(o)
     }
 }
 

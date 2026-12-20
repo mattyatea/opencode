@@ -1,19 +1,17 @@
 import { expect } from "bun:test"
-import { mkdtemp, rm, utimes, writeFile } from "node:fs/promises"
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "path"
 import { Clock, Deferred, Effect, Fiber, Logger, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { Command } from "@opencode/core/command"
 import { Bus } from "@opencode/core/bus"
-import { Config } from "@opencode/core/config"
-import { ConfigPluginSource } from "@opencode/core/config/plugin/source"
 import { Credential } from "@opencode/core/credential"
 import { Integration } from "@opencode/core/integration"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { Rpc } from "@opencode/core/rpc"
-import { Document, Event, Info } from "@opencode/schema/config"
+import { Event } from "@opencode/schema/config"
 import { PluginModule } from "@opencode/core/plugin/module"
 import { Session } from "@opencode/core/session"
 import { SessionSchema } from "@opencode/core/session/schema"
@@ -112,7 +110,7 @@ it.live("loads a local plugin with its configured options", () =>
   }),
 )
 
-it.live("serves a local plugin's GUI bundle, and reloads it alone when only the bundle changes", () =>
+it.live("serves a local plugin's Psychoscript GUI manifest, and reloads it alone when only plugin.toml changes", () =>
   Effect.gen(function* () {
     const plugins = yield* Plugin.Service
     const bus = yield* Bus.Service
@@ -121,18 +119,16 @@ it.live("serves a local plugin's GUI bundle, and reloads it alone when only the 
       Effect.promise(() => mkdtemp(path.join(tmpdir(), "opencode-plugin-gui-"))),
       (directory) => Effect.promise(() => rm(directory, { recursive: true, force: true })),
     )
-    const lifecycle = path.join(directory, "lifecycle")
-    const gui = path.join(directory, "gui-experimental.js")
-    const bundle = "module.exports = { default: function setup() {}, main: function main() {} }"
+    const starts = path.join(directory, "starts")
+    const manifest = 'id = "fixture-gui"\nname = "Fixture GUI"\nversion = "0.1.0"\ncontract = "1.19"\n'
     yield* Effect.promise(async () => {
       await writeFile(
         path.join(directory, "index.ts"),
-        `import { appendFileSync } from "node:fs"
-         const mark = (event) => appendFileSync(${JSON.stringify(lifecycle)}, event)
-         export default { id: "fixture.gui", setup() { mark("+"); return () => mark("-") } }`,
+        `import { appendFileSync } from "node:fs"\nexport default { id: "fixture.gui", setup() { appendFileSync(${JSON.stringify(starts)}, "x") } }`,
       )
-      await writeFile(gui, bundle)
+      await writeFile(path.join(directory, "plugin.toml"), manifest)
     })
+    const realDir = yield* Effect.promise(() => realpath(directory))
     const updates: string[] = []
     yield* Effect.acquireRelease(
       bus.listen((event) =>
@@ -140,66 +136,75 @@ it.live("serves a local plugin's GUI bundle, and reloads it alone when only the 
       ),
       (unsubscribe) => unsubscribe,
     )
-    const config = yield* Config.Test
-    yield* config.setEntries([
-      new Document({
-        type: "document",
-        info: new Info({ plugins: [{ package: directory, options: { token: "secret" } }] }),
-      }),
-    ])
-    const sources = yield* ConfigPluginSource.Service
-    const modules = yield* PluginModule.make()
+    const modules = yield* PluginModule.make().pipe(Effect.provide(Watcher.testLayer))
     const load = Effect.gen(function* () {
-      const operation = (yield* sources.operations()).find((op) => op.type === "add" && op.target === directory)
-      if (operation?.type !== "add") return yield* Effect.die("Local plugin was not discovered")
-      const definition = yield* modules.load(operation)
+      const definition = yield* modules.load({ type: "add", target: directory, options: { token: "secret" } })
       if ("pending" in definition || "blocked" in definition) return yield* Effect.die("Local plugin was not loaded")
       return definition
     })
     const first = yield* load
-    const suffix: string[] = []
-    const next = {
-      id: "next",
-      revision: "1",
-      effect: () =>
-        Effect.gen(function* () {
-          suffix.push("+")
-          yield* Effect.addFinalizer(() => Effect.sync(() => suffix.push("-")))
-        }),
-    }
-    yield* plugins.activate([first, next])
-    yield* Effect.addFinalizer(() => plugins.activate([]))
+    yield* plugins.activate([first])
     const id = Plugin.ID.make("fixture.gui")
 
     expect((yield* plugins.list()).find((plugin) => plugin.id === id)?.features).toEqual({ server: true, gui: true })
     const served = yield* plugins.gui(id)
-    expect(served?.code).toBe(bundle)
-    // The GUI gets the options its server entry gets.
-    expect(served?.options).toEqual({ token: "secret" })
+    expect(served).toMatchObject({
+      directory: realDir,
+      manifest: path.join(realDir, "plugin.toml"),
+      // The GUI gets the options its server entry gets.
+      options: { token: "secret" },
+    })
     // Windows receive the revision, so it is opaque: the plugin's options never reach them.
     expect(served?.revision).toMatch(/^[0-9a-f]{64}$/)
     expect(yield* plugins.gui(Plugin.ID.make("missing"))).toBeUndefined()
 
-    // Editing only the bundle reloads the GUI, as editing a TUI entry reloads only the TUI: the server entry keeps
-    // running, and the app hears of the new bundle.
-    yield* Effect.promise(async () => {
-      await writeFile(gui, `${bundle}\n// edited`)
-      const newer = new Date(Date.now() + 10_000)
-      await utimes(gui, newer, newer)
-    })
+    // Editing only plugin.toml reloads the GUI without restarting the server entry.
+    yield* Effect.promise(() => writeFile(path.join(directory, "plugin.toml"), `${manifest}# edited\n`))
     const edited = yield* load
     const published = updates.length
-    yield* plugins.activate([edited, next])
+    yield* plugins.activate([edited])
 
-    expect({ plugin: yield* Effect.promise(() => Bun.file(lifecycle).text()), next: suffix.join("") }).toEqual({
-      plugin: "+",
-      next: "+",
-    })
-    const updated = yield* plugins.gui(id)
-    expect(updated?.code).toBe(`${bundle}\n// edited`)
-    expect(updated?.revision).not.toBe(served?.revision)
+    expect(edited.revision).toBe(first.revision)
+    expect((yield* plugins.gui(id))?.revision).not.toBe(served?.revision)
     expect(updates.length).toBe(published + 1)
-  }).pipe(Effect.provide(ConfigPluginSource.layer), Effect.provide(Watcher.testLayer), Effect.scoped),
+    expect(yield* Effect.promise(() => Bun.file(starts).text())).toBe("x")
+  }).pipe(Effect.scoped),
+)
+
+it.live("serves an Electron .cjs bundle alongside its server plugin", () =>
+  Effect.gen(function* () {
+    const plugins = yield* Plugin.Service
+    yield* plugins.awaitActivation
+    const directory = yield* Effect.acquireRelease(
+      Effect.promise(() => mkdtemp(path.join(tmpdir(), "opencode-plugin-legacy-gui-"))),
+      (directory) => Effect.promise(() => rm(directory, { recursive: true, force: true })),
+    )
+    yield* Effect.promise(async () => {
+      await writeFile(path.join(directory, "index.ts"), 'export default { id: "fixture.legacy", setup() {} }')
+      await writeFile(path.join(directory, "gui-experimental.cjs"), "module.exports = {}")
+    })
+    const warnings: unknown[] = []
+    const modules = yield* PluginModule.make().pipe(Effect.provide(Watcher.testLayer))
+    const loaded = yield* modules.load({ type: "add", target: directory, options: { token: "secret" } }).pipe(
+      Effect.provide(
+        Logger.layer([
+          Logger.make((entry) => {
+            if (entry.logLevel === "Warn") warnings.push(entry.message)
+          }),
+        ]),
+      ),
+    )
+    if ("pending" in loaded || "blocked" in loaded) return yield* Effect.die("Local plugin was not loaded")
+    yield* plugins.activate([loaded])
+    const id = Plugin.ID.make("fixture.legacy")
+
+    expect((yield* plugins.list()).find((plugin) => plugin.id === id)).toMatchObject({
+      state: { status: "active" },
+      features: { server: true },
+    })
+    expect(yield* plugins.gui(id)).toMatchObject({ code: "module.exports = {}" })
+    expect(warnings).toEqual([])
+  }).pipe(Effect.scoped),
 )
 it.effect("unloading a plugin removes its commands and runs cleanup", () =>
   Effect.gen(function* () {

@@ -25,6 +25,7 @@ const active = new Set<Session.ID>()
 const execution = Layer.succeed(
   SessionExecution.Service,
   SessionExecution.Service.of({
+    poke: () => Effect.void,
     active: Effect.sync(() => new Set(active)),
     isActive: (sessionID) => Effect.sync(() => active.has(sessionID)),
     resume: () => Effect.void,

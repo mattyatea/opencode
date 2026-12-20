@@ -74,6 +74,7 @@ test("exposes every standard HTTP API group", () => {
     "preference",
     "push",
     "space",
+    "location",
     "worktree",
     "migration",
     "usage",
@@ -81,6 +82,7 @@ test("exposes every standard HTTP API group", () => {
     "config",
   ])
   expect(Object.keys(client.experimental.job)).toEqual(["list", "cancel"])
+  expect(Object.keys(client.experimental.location)).toEqual(["scratch"])
   expect(Object.keys(client.experimental.machine)).toEqual(["list", "add", "remove", "update", "file"])
   expect(Object.keys(client.experimental.session)).toEqual([
     "stats",
@@ -90,6 +92,7 @@ test("exposes every standard HTTP API group", () => {
     "wait",
     "contextUsage",
     "contextRaw",
+    "asset",
     "mcp",
     "contextBreakdown",
     "instructions",

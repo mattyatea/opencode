@@ -7,6 +7,7 @@ import {
   type DecisionModel,
   type ImageModel,
   type TranscriptionModel,
+  type SpeechModel,
   type VideoModel,
   AIError,
   ProviderID,
@@ -165,6 +166,8 @@ export interface Interface {
   readonly resolveDecision: (ref: Ref) => Effect.Effect<DecisionModel | undefined, MediaError>
   /** An enabled transcription model by ref, or undefined when no transcription model has that ref. */
   readonly resolveTranscription: (ref: Ref) => Effect.Effect<TranscriptionModel | undefined, MediaError>
+  /** An enabled speech model by ref, or undefined when no speech model has that ref. */
+  readonly resolveSpeech: (ref: Ref) => Effect.Effect<SpeechModel | undefined, MediaError>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/ModelResolver") {}
@@ -410,7 +413,7 @@ const loadCatalogPackage = Effect.fn("ModelResolver.loadCatalogPackage")(functio
   return { resolved: { ...resolved, compatibility }, configured, module, settings }
 })
 
-type MediaModel = ImageModel | VideoModel | DecisionModel | TranscriptionModel
+type MediaModel = ImageModel | VideoModel | DecisionModel | TranscriptionModel | SpeechModel
 
 // models.dev and Console name a transcription model's wire protocol instead of a provider package. The generic entrypoint
 // serves that protocol on any host at the model's base URL.
@@ -419,7 +422,7 @@ const transcriptionEntrypoints: ReadonlyMap<string, string> = new Map([
 ])
 
 /**
- * Builds an image, video, decision or transcription model from its catalog package. The entrypoint
+ * Builds an image, video, decision, transcription or speech model from its catalog package. The entrypoint
  * (`providers/<P>/images`) exports the same `model(modelID, settings)` as chat; a package that returns another kind of
  * model cannot serve this type.
  */
@@ -604,15 +607,16 @@ export const layer = Layer.effect(
       const headers = yield* authorized(identities.headers(selectedVariant.headers))
       const settings = Provider.mergeOverlay(provider?.settings, Provider.modelSettings(selectedVariant.settings))
       const runtimeInfo: RuntimeInfo =
-        token === undefined
+        named === undefined || token === undefined
           ? { ...selectedVariant, headers, settings }
           : {
               ...selectedVariant,
-              // A header that already carries the identity's token replaces the bearer header.
-              headers:
-                named !== undefined && Identity.referenced(selectedVariant.headers).has(named)
-                  ? headers
-                  : Identity.bearer(headers, token),
+              headers: Identity.requestHeaders({
+                identity: named,
+                token,
+                headers: selectedVariant.headers,
+                filled: headers,
+              }),
               // The identity's token replaces any configured key. AI SDK packages require a key, so they get a
               // placeholder that their transport removes before the request leaves; see AISDK.IDENTITY_KEY.
               settings: {
@@ -708,6 +712,9 @@ export const layer = Layer.effect(
       }),
       resolveTranscription: Effect.fn("ModelResolver.resolveTranscription")(function* (ref) {
         return yield* loadMedia(ref, "transcription")
+      }),
+      resolveSpeech: Effect.fn("ModelResolver.resolveSpeech")(function* (ref) {
+        return yield* loadMedia(ref, "speech")
       }),
     })
   }),

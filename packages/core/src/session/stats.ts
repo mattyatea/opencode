@@ -88,7 +88,7 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
   const to = input.to ?? Date.now()
   if (input.from !== undefined && input.from >= to) return yield* new InvalidRangeError({ from: input.from, to })
   const filters = sql`
-    ${input.projectID === undefined ? sql`` : sql`AND session.project_id = ${input.projectID}`}
+    ${!input.projectID ? sql`` : sql`AND session.project_id = ${input.projectID}`}
     ${input.providerID === undefined ? sql`` : sql`AND json_extract(message.data, '$.model.providerID') = ${input.providerID}`}
     ${input.modelID === undefined ? sql`` : sql`AND json_extract(message.data, '$.model.id') = ${input.modelID}`}
   `
@@ -361,7 +361,7 @@ export const get = Effect.fn("SessionStats.get")(function* (input: Input = {}) {
       : yield* db
           .select({ id: SessionTable.id })
           .from(SessionTable)
-          .where(input.projectID === undefined ? undefined : eq(SessionTable.project_id, input.projectID))
+          .where(!input.projectID ? undefined : eq(SessionTable.project_id, input.projectID))
           .all()
           .pipe(Effect.orDie)
   const events = (yield* Effect.forEach(
@@ -451,12 +451,14 @@ function windows(from: number, to: number) {
   }))
 }
 
+// Stored rows can predate the non-negative clamp in SessionUsage (e.g. migrated from v1), so clamp them here too.
 function rowTokens(row: MessageRow): Tokens {
+  const count = (value: number | null) => Math.max(0, value ?? 0)
   return {
-    input: row.input ?? 0,
-    output: row.output ?? 0,
-    reasoning: row.reasoning ?? 0,
-    cache: { read: row.cacheRead ?? 0, write: row.cacheWrite ?? 0 },
+    input: count(row.input),
+    output: count(row.output),
+    reasoning: count(row.reasoning),
+    cache: { read: count(row.cacheRead), write: count(row.cacheWrite) },
   }
 }
 
